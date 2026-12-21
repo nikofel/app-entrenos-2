@@ -257,10 +257,14 @@ async function renderCoach(profile) {
     return;
   }
   box.innerHTML = data.map((s) => `
-    <div class="row">
+    <div class="row student-row" data-id="${esc(s.id)}" data-name="${esc(s.name || 'Sin nombre')}" role="button" tabindex="0" style="cursor:pointer">
       <div class="avatar" aria-hidden="true">${esc(initials(s.name))}</div>
-      <span>${esc(s.name || 'Sin nombre')}</span>
+      <span style="flex:1">${esc(s.name || 'Sin nombre')}</span>
+      <span class="muted">Resultados ›</span>
     </div>`).join('');
+  const open = (el) => { const r = el && el.closest('.student-row'); if (r) renderResults(r.dataset.id, r.dataset.name); };
+  box.addEventListener('click', (e) => open(e.target));
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(e.target); });
 }
 
 function renderStudent(profile) {
@@ -798,6 +802,14 @@ async function renderWorkout(dayId) {
     document.getElementById('w-list').innerHTML = '';
     return showMessage('w-msg', 'No he podido cargar el entreno. ' + friendlyError(error));
   }
+  const { data: coachNotes } = await db
+    .from('coach_notes')
+    .select('plan_exercise_id, body, created_at')
+    .in('plan_exercise_id', day.plan_exercises.map((e) => e.id))
+    .eq('student_id', me.id)
+    .order('created_at', { ascending: false });
+  const notesFor = {};
+  (coachNotes || []).forEach((n) => { if (!notesFor[n.plan_exercise_id]) notesFor[n.plan_exercise_id] = n; });
   document.getElementById('w-title').textContent = 'Día ' + day.position + ' · ' + day.title;
   const items = [...day.plan_exercises].sort((a, b) => a.position - b.position);
   const ids = items.map((it) => it.id);
@@ -845,6 +857,7 @@ async function renderWorkout(dayId) {
         <div class="item-head"><strong>${esc(it.exercises.name)}</strong></div>
         <p class="muted">${esc(meta.join(' · '))}</p>
         ${it.note ? `<p>${esc(it.note)}</p>` : ''}
+        ${notesFor[it.id] ? `<p class="coach-note"><strong>Tu entrenador:</strong> ${esc(notesFor[it.id].body)}</p>` : ''}
         ${it.exercises.warning ? `<p class="ex-warn">${esc(it.exercises.warning)}</p>` : ''}
         <p class="muted">${prev ? 'Última vez (' + esc(shortDate(prev.date)) + '): ' + esc(prevSets.map((s) => formatSet(type, s)).join(' · ')) : 'Primera vez con este ejercicio.'}</p>
         ${rows}
@@ -889,6 +902,112 @@ async function renderWorkout(dayId) {
     const ins = del.error ? del : await db.from('set_logs').insert(rows);
     setBusy(button, false, 'Guardar ejercicio');
     status.textContent = ins.error ? friendlyError(ins.error) : 'Guardado ✓ (' + rows.length + (rows.length === 1 ? ' serie)' : ' series)');
+  });
+}
+
+// ---------- resultados (entrenador) ----------
+
+function sessionScore(type, sets) {
+  // Un número por sesión para comparar: mejor 1RM estimado, mejor tiempo, mejor marca o mejores repeticiones.
+  const vals = sets.map((l) => {
+    if (type === 'kg_reps') return l.weight && l.reps ? l.weight * (1 + l.reps / 30) : (l.reps || 0);
+    if (type === 'tiempo') return l.seconds || 0;
+    if (type === 'distancia' || type === 'altura') return l.weight || 0;
+    return l.reps || 0;
+  });
+  return vals.length ? Math.max(...vals) : 0;
+}
+
+function trendOf(type, sessions) {
+  if (!sessions.length) return { cls: '', text: 'Sin datos' };
+  if (sessions.length === 1) return { cls: '', text: 'Primera sesión' };
+  const last = sessionScore(type, sessions[0].sets);
+  const before = sessionScore(type, sessions[1].sets);
+  if (!before) return { cls: '', text: 'Sin comparación' };
+  const pct = Math.round(((last - before) / before) * 100);
+  if (pct > 0) return { cls: 'up', text: '▲ +' + pct + '%' };
+  if (pct < 0) return { cls: 'down', text: '▼ ' + pct + '%' };
+  return { cls: '', text: '= Igual' };
+}
+
+async function renderResults(studentId, studentName) {
+  root.innerHTML = `
+    <div class="top">
+      <h1>${esc(studentName)}</h1>
+      <button type="button" class="secondary" id="back" style="min-height:44px;padding:0 16px;font-size:14px">Volver</button>
+    </div>
+    <div id="r-msg" class="msg hidden"></div>
+    <div id="r-list"><p class="muted">Cargando…</p></div>`;
+  document.getElementById('back').addEventListener('click', start);
+
+  const { data: plans, error } = await db
+    .from('plans')
+    .select('id, name, created_at, plan_days(id, position, title, plan_exercises(id, position, method, sets, reps, exercises(name, record_type)))')
+    .eq('student_id', studentId)
+    .eq('coach_id', me.id)
+    .order('created_at', { ascending: false });
+  const list = document.getElementById('r-list');
+  if (error) { list.innerHTML = ''; return showMessage('r-msg', 'No he podido cargar los planes. ' + friendlyError(error)); }
+  if (!plans.length) { list.innerHTML = '<p class="muted">Este alumno todavía no tiene planes. Crea uno desde el inicio con Nuevo plan.</p>'; return; }
+
+  const ids = plans.flatMap((p) => p.plan_days.flatMap((d) => d.plan_exercises.map((e) => e.id)));
+  const [logRes, noteRes] = await Promise.all([
+    db.from('set_logs').select('plan_exercise_id, performed_on, set_number, weight, reps, seconds').in('plan_exercise_id', ids).eq('student_id', studentId).order('performed_on', { ascending: false }),
+    db.from('coach_notes').select('id, plan_exercise_id, body, created_at').eq('student_id', studentId).eq('coach_id', me.id).order('created_at', { ascending: false }),
+  ]);
+  if (logRes.error) showMessage('r-msg', 'No he podido cargar los registros. ' + friendlyError(logRes.error));
+  if (noteRes.error) showMessage('r-msg', 'No he podido cargar las observaciones. ' + friendlyError(noteRes.error));
+
+  const sessionsBy = {};
+  (logRes.data || []).forEach((l) => {
+    const arr = (sessionsBy[l.plan_exercise_id] = sessionsBy[l.plan_exercise_id] || []);
+    let s = arr.find((x) => x.date === l.performed_on);
+    if (!s) { s = { date: l.performed_on, sets: [] }; arr.push(s); }
+    s.sets.push(l);
+  });
+  const notesBy = {};
+  (noteRes.data || []).forEach((n) => { (notesBy[n.plan_exercise_id] = notesBy[n.plan_exercise_id] || []).push(n); });
+
+  function noteHtml(n) {
+    return `<p class="note-line"><span class="muted">${esc(shortDate(String(n.created_at).slice(0, 10)))}</span> ${esc(n.body)}</p>`;
+  }
+
+  list.innerHTML = plans.map((p) => {
+    const days = [...p.plan_days].sort((a, b) => a.position - b.position);
+    return `<h2 style="margin:16px 0 8px">${esc(p.name)}</h2>` + days.map((d) => {
+      const exs = [...d.plan_exercises].sort((a, b) => a.position - b.position);
+      return `<div class="card" style="margin-bottom:12px"><strong>Día ${esc(d.position)} · ${esc(d.title)}</strong>` + exs.map((e) => {
+        const type = e.exercises.record_type;
+        const sess = sessionsBy[e.id] || [];
+        const t = trendOf(type, sess);
+        const fmt = (s) => [...s.sets].sort((a, b) => a.set_number - b.set_number).map((x) => formatSet(type, x)).join(' · ');
+        return `
+          <div class="item r-ex" data-id="${esc(e.id)}">
+            <div class="item-head"><strong>${esc(e.exercises.name)}</strong><span class="pill trend ${t.cls}">${esc(t.text)}</span></div>
+            <p class="muted">Objetivo: ${esc(e.sets)} × ${esc(e.reps)}${e.method && e.method !== 'Normal' ? ' · ' + esc(e.method) : ''}</p>
+            ${sess[0] ? `<p>${esc(shortDate(sess[0].date))}: ${esc(fmt(sess[0]))}</p>` : '<p class="muted">Aún no hay registros.</p>'}
+            ${sess[1] ? `<p class="muted">${esc(shortDate(sess[1].date))}: ${esc(fmt(sess[1]))}</p>` : ''}
+            <div class="notes">${(notesBy[e.id] || []).slice(0, 3).map(noteHtml).join('')}</div>
+            <label>Observación<input type="text" class="note-in" placeholder="Ej.: sube peso la próxima semana"></label>
+            <button type="button" class="secondary add-note">Guardar observación</button>
+          </div>`;
+      }).join('') + '</div>';
+    }).join('');
+  }).join('');
+
+  list.addEventListener('click', async (event) => {
+    const button = event.target.closest('.add-note');
+    if (!button) return;
+    const card = button.closest('.r-ex');
+    const input = card.querySelector('.note-in');
+    const body = input.value.trim();
+    if (!body) return;
+    setBusy(button, true, 'Guardando…');
+    const { error: noteError } = await db.from('coach_notes').insert({ coach_id: me.id, student_id: studentId, plan_exercise_id: card.dataset.id, body });
+    setBusy(button, false, 'Guardar observación');
+    if (noteError) return showMessage('r-msg', friendlyError(noteError));
+    card.querySelector('.notes').insertAdjacentHTML('afterbegin', noteHtml({ created_at: localDate(), body }));
+    input.value = '';
   });
 }
 

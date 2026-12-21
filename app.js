@@ -52,9 +52,48 @@ function toInt(value, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+// ---------- navegación inferior ----------
+
+const ICONS = {
+  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>',
+  dumbbell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/></svg>',
+  plans: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h4"/></svg>',
+  book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2z"/><path d="M4 19V5M9 8h6"/></svg>',
+  chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+};
+
+function hideNav() {
+  const nav = document.getElementById('nav');
+  nav.classList.add('hidden');
+  document.body.classList.remove('has-nav');
+}
+
+function showNav(active) {
+  const nav = document.getElementById('nav');
+  const isCoach = me && me.role === 'coach';
+  const items = isCoach
+    ? [['home', 'Inicio', 'home'], ['plans', 'Planes', 'plans'], ['library', 'Biblioteca', 'book']]
+    : [['home', 'Entreno', 'dumbbell'], ['library', 'Biblioteca', 'book']];
+  nav.innerHTML = '<div class="nav-in">' + items.map(([id, label, icon]) =>
+    `<button type="button" data-nav="${id}" class="${id === active ? 'on' : ''}" ${id === active ? 'aria-current="page"' : ''}>${ICONS[icon]}<span>${label}</span></button>`
+  ).join('') + '</div>';
+  nav.classList.remove('hidden');
+  document.body.classList.add('has-nav');
+  nav.onclick = (event) => {
+    const b = event.target.closest('[data-nav]');
+    if (!b || b.dataset.nav === active) return;
+    if (b.dataset.nav === 'home') start();
+    if (b.dataset.nav === 'plans') renderPlans();
+    if (b.dataset.nav === 'library') renderLibrary();
+  };
+}
+
 // ---------- pantalla de acceso ----------
 
 function renderAuth(mode) {
+  hideNav();
   const registering = mode === 'register';
   root.innerHTML = `
     <div>
@@ -175,6 +214,7 @@ async function loadProfile(user) {
 async function renderHome(user) {
   const profile = await loadProfile(user);
   if (!profile) {
+    hideNav();
     root.innerHTML = `
       <h1>Algo ha fallado</h1>
       <p class="muted">No he encontrado tu perfil. Cierra sesión y vuelve a probar.</p>
@@ -183,19 +223,20 @@ async function renderHome(user) {
     return;
   }
   me = profile;
+  showNav('home');
 
   const isCoach = profile.role === 'coach';
   root.innerHTML = `
-    <div class="top">
+    <header class="hello">
+      <div class="avatar big" aria-hidden="true">${esc(initials(profile.name))}</div>
       <div>
-        <h1>Hola, ${esc(profile.name || 'bienvenido')}</h1>
-        <p class="muted" style="margin-top:4px">${esc(user.email)}</p>
+        <p class="muted">${isCoach ? 'Entrenador' : 'Alumno'}</p>
+        <h1>Hola, ${esc((profile.name || 'bienvenido').split(' ')[0])}</h1>
       </div>
-      <span class="pill">${isCoach ? 'Entrenador' : 'Alumno'}</span>
-    </div>
+    </header>
     <div id="home-msg" class="msg hidden"></div>
-    <div id="body"></div>
-    <button type="button" class="secondary" id="logout">Cerrar sesión</button>
+    <div id="body" class="stack"></div>
+    <button type="button" class="link" id="logout">Cerrar sesión (${esc(user.email)})</button>
   `;
   document.getElementById('logout').addEventListener('click', logout);
 
@@ -206,40 +247,37 @@ async function renderHome(user) {
 async function renderCoach(profile) {
   const body = document.getElementById('body');
   body.innerHTML = `
-    <div class="card" style="margin-bottom:16px">
-      <h2>Planes de entrenamiento</h2>
-      <p class="muted">Crea un plan con los ejercicios de la biblioteca y asígnalo a un alumno.</p>
-      <button type="button" class="primary" id="new-plan">Nuevo plan</button>
-      <button type="button" class="secondary" id="open-plans">Mis planes</button>
+    <div class="stats">
+      <div class="stat"><b id="st-students">–</b><span>Alumnos</span></div>
+      <div class="stat"><b id="st-plans">–</b><span>Planes</span></div>
     </div>
-    <div class="card" style="margin-bottom:16px">
-      <h2>Biblioteca de ejercicios</h2>
-      <p class="muted">Busca entre los ejercicios disponibles por nombre, músculo o material.</p>
-      <button type="button" class="secondary" id="open-library">Abrir biblioteca</button>
-    </div>
-    <div class="card">
-      <h2>Tu código de entrenador</h2>
-      <p class="muted">Pásaselo a tus alumnos para que lo escriban al crear su cuenta.</p>
+    <button type="button" class="primary big" id="new-plan">${ICONS.plus}Nuevo plan</button>
+    <section>
+      <h2 class="sec">Mis alumnos</h2>
+      <div id="students" class="list"><p class="muted">Cargando…</p></div>
+    </section>
+    <details class="card invite">
+      <summary>Invitar a un alumno</summary>
+      <p class="muted">Pásale este código. Lo escribirá al crear su cuenta.</p>
       <div class="code" id="coach-code">${esc(profile.id)}</div>
       <button type="button" class="secondary" id="copy">Copiar código</button>
-    </div>
-    <div class="card" style="margin-top:16px">
-      <h2>Mis alumnos</h2>
-      <div id="students"><p class="muted">Cargando…</p></div>
-    </div>
+    </details>
   `;
 
   document.getElementById('new-plan').addEventListener('click', () => { draft = null; renderPlanEditor(); });
-  document.getElementById('open-plans').addEventListener('click', () => renderPlans());
-  document.getElementById('open-library').addEventListener('click', () => renderLibrary());
 
   document.getElementById('copy').addEventListener('click', async (event) => {
     try {
       await navigator.clipboard.writeText(profile.id);
-      event.target.textContent = 'Copiado';
+      event.target.textContent = 'Copiado ✓';
     } catch (e) {
       event.target.textContent = 'Selecciona el código y cópialo a mano';
     }
+  });
+
+  db.from('plans').select('id').eq('coach_id', profile.id).then(({ data }) => {
+    const el = document.getElementById('st-plans');
+    if (el && data) el.textContent = data.length;
   });
 
   const { data, error } = await db
@@ -248,19 +286,21 @@ async function renderCoach(profile) {
     .eq('coach_id', profile.id)
     .order('name');
   const box = document.getElementById('students');
+  if (!box) return;
   if (error) {
     box.innerHTML = '<p class="muted">No he podido cargar tus alumnos.</p>';
     return;
   }
+  document.getElementById('st-students').textContent = data.length;
   if (!data.length) {
-    box.innerHTML = '<p class="muted">Todavía no tienes alumnos. Cuando se registren con tu código, aparecerán aquí.</p>';
+    box.innerHTML = `<div class="empty"><strong>Aún no tienes alumnos</strong><p class="muted">Abre “Invitar a un alumno”, copia tu código y pásaselo. Cuando se registre, aparecerá aquí.</p></div>`;
     return;
   }
   box.innerHTML = data.map((s) => `
-    <div class="row student-row" data-id="${esc(s.id)}" data-name="${esc(s.name || 'Sin nombre')}" role="button" tabindex="0" style="cursor:pointer">
+    <div class="list-row student-row" data-id="${esc(s.id)}" data-name="${esc(s.name || 'Sin nombre')}" role="button" tabindex="0">
       <div class="avatar" aria-hidden="true">${esc(initials(s.name))}</div>
-      <span style="flex:1">${esc(s.name || 'Sin nombre')}</span>
-      <span class="muted">Resultados ›</span>
+      <div class="grow"><strong>${esc(s.name || 'Sin nombre')}</strong><span class="muted">Ver resultados</span></div>
+      <span class="chev">${ICONS.chevron}</span>
     </div>`).join('');
   const open = (el) => { const r = el && el.closest('.student-row'); if (r) renderResults(r.dataset.id, r.dataset.name); };
   box.addEventListener('click', (e) => open(e.target));
@@ -270,19 +310,14 @@ async function renderCoach(profile) {
 function renderStudent(profile) {
   const body = document.getElementById('body');
   if (profile.coach_id) {
-    body.innerHTML = `
-      <div class="card">
-        <h2>Mis entrenos</h2>
-        <p class="muted">Elige el día que te toca y anota tus series.</p>
-        <div id="my-plans"><p class="muted">Cargando…</p></div>
-      </div>`;
+    body.innerHTML = '<div id="my-plans"><p class="muted">Cargando…</p></div>';
     loadMyPlans();
     return;
   }
   body.innerHTML = `
     <form class="card" id="link-form">
-      <h2>Vincúlate a tu entrenador</h2>
-      <p class="muted">Escribe el código que te ha dado tu entrenador.</p>
+      <h2 class="sec">Vincúlate a tu entrenador</h2>
+      <p class="muted">Escribe el código que te ha dado tu entrenador para recibir tus planes.</p>
       <label>Código
         <input type="text" id="link-code" autocomplete="off" required>
       </label>
@@ -361,10 +396,11 @@ function exerciseHtml(ex, picking) {
 async function renderLibrary(options) {
   const opts = options || {};
   const picking = typeof opts.pick === 'function';
+  if (picking) hideNav(); else showNav('library');
   root.innerHTML = `
     <div class="top">
       <h1>${picking ? 'Añadir ejercicios' : 'Biblioteca'}</h1>
-      <button type="button" class="${picking ? 'primary' : 'secondary'}" id="back" style="min-height:44px;padding:0 16px;font-size:14px">${picking ? 'Listo' : 'Volver'}</button>
+      ${picking ? '<button type="button" class="primary" id="back" style="min-height:44px;padding:0 20px;font-size:15px">Listo</button>' : ''}
     </div>
     <div class="card">
       <label>Buscar
@@ -383,7 +419,7 @@ async function renderLibrary(options) {
     <div id="list"></div>
     <button type="button" class="secondary hidden" id="more">Mostrar más</button>
   `;
-  document.getElementById('back').addEventListener('click', picking ? opts.onDone : start);
+  if (picking) document.getElementById('back').addEventListener('click', opts.onDone);
 
   let all;
   try {
@@ -487,6 +523,7 @@ function itemHtml(item, i, last) {
 }
 
 async function renderPlanEditor() {
+  hideNav();
   if (!draft) draft = newDraft();
   if (!draft.students) {
     const { data } = await db.from('profiles').select('id, name').eq('coach_id', me.id).order('name');
@@ -664,16 +701,15 @@ function planLines(day) {
 }
 
 async function renderPlans(notice) {
+  showNav('plans');
   root.innerHTML = `
     <div class="top">
       <h1>Mis planes</h1>
-      <button type="button" class="secondary" id="back" style="min-height:44px;padding:0 16px;font-size:14px">Volver</button>
     </div>
     <div id="plans-msg" class="msg hidden"></div>
-    <button type="button" class="primary" id="new-plan">Nuevo plan</button>
+    <button type="button" class="primary big" id="new-plan">${ICONS.plus}Nuevo plan</button>
     <div id="plans"><p class="muted">Cargando…</p></div>
   `;
-  document.getElementById('back').addEventListener('click', start);
   document.getElementById('new-plan').addEventListener('click', () => { draft = null; renderPlanEditor(); });
   if (notice) showMessage('plans-msg', notice, 'ok');
 
@@ -737,29 +773,54 @@ function numOrNull(text) {
 
 async function loadMyPlans() {
   const box = document.getElementById('my-plans');
-  const { data, error } = await db
-    .from('plans')
-    .select('id, name, created_at, plan_days(id, position, title)')
-    .eq('student_id', me.id)
-    .order('created_at', { ascending: false });
-  if (error) {
+  const [plansRes, lastRes] = await Promise.all([
+    db.from('plans').select('id, name, created_at, plan_days(id, position, title, plan_exercises(id))').eq('student_id', me.id).order('created_at', { ascending: false }),
+    db.from('set_logs').select('plan_exercise_id, performed_on').eq('student_id', me.id).order('performed_on', { ascending: false }).limit(1),
+  ]);
+  if (!box) return;
+  if (plansRes.error) {
     box.innerHTML = '';
-    showMessage('home-msg', 'No he podido cargar tus planes. ' + friendlyError(error));
+    showMessage('home-msg', 'No he podido cargar tus planes. ' + friendlyError(plansRes.error));
     return;
   }
+  const data = plansRes.data;
   if (!data.length) {
-    box.innerHTML = '<p class="muted">Tu entrenador todavía no te ha asignado ningún plan.</p>';
+    box.innerHTML = `<div class="empty"><strong>Todavía no tienes plan</strong><p class="muted">Cuando tu entrenador te asigne uno, aparecerá aquí.</p></div>`;
     return;
   }
-  box.innerHTML = data.map((p) => {
-    const days = [...(p.plan_days || [])].sort((a, b) => a.position - b.position);
-    return `<div style="margin-top:12px"><strong>${esc(p.name)}</strong>
-      ${days.map((d) => `<button type="button" class="secondary day-btn" data-day="${esc(d.id)}">Día ${esc(d.position)} · ${esc(d.title)}</button>`).join('')}</div>`;
-  }).join('');
-  box.addEventListener('click', (event) => {
-    const b = event.target.closest('.day-btn');
-    if (b) renderWorkout(b.dataset.day);
-  });
+  const current = data[0];
+  const days = [...(current.plan_days || [])].sort((a, b) => a.position - b.position);
+  const last = lastRes.data && lastRes.data[0];
+  let next = days[0];
+  let label = 'Hoy te toca';
+  if (last) {
+    const idx = days.findIndex((d) => d.plan_exercises.some((e) => e.id === last.plan_exercise_id));
+    if (idx >= 0) {
+      if (last.performed_on === localDate()) { next = days[idx]; label = 'Entreno de hoy'; }
+      else next = days[(idx + 1) % days.length];
+    }
+  }
+  const dayRow = (d) => `
+    <div class="list-row day-btn" data-day="${esc(d.id)}" role="button" tabindex="0">
+      <div class="num">${esc(d.position)}</div>
+      <div class="grow"><strong>${esc(d.title)}</strong><span class="muted">${d.plan_exercises.length === 1 ? '1 ejercicio' : d.plan_exercises.length + ' ejercicios'}</span></div>
+      <span class="chev">${ICONS.chevron}</span>
+    </div>`;
+  box.innerHTML = `
+    ${next ? `<div class="hero">
+      <p class="eyebrow">${label}</p>
+      <h2 class="hero-title">Día ${esc(next.position)} · ${esc(next.title)}</h2>
+      <p class="muted">${next.plan_exercises.length === 1 ? '1 ejercicio' : next.plan_exercises.length + ' ejercicios'} · ${esc(current.name)}</p>
+      <button type="button" class="primary big day-btn" data-day="${esc(next.id)}">Empezar entreno</button>
+    </div>` : ''}
+    <section>
+      <h2 class="sec">${esc(current.name)}</h2>
+      <div class="list">${days.map(dayRow).join('')}</div>
+    </section>
+    ${data.length > 1 ? `<section><h2 class="sec">Planes anteriores</h2><div class="list">${data.slice(1).map((p) => `<div class="list-row"><div class="grow"><strong>${esc(p.name)}</strong><span class="muted">${(p.plan_days || []).length} días</span></div></div>`).join('')}</div></section>` : ''}`;
+  const open = (el) => { const b = el && el.closest('.day-btn'); if (b) renderWorkout(b.dataset.day); };
+  box.addEventListener('click', (event) => open(event.target));
+  box.addEventListener('keydown', (event) => { if (event.key === 'Enter') open(event.target); });
 }
 
 function recordInputs(type, i, prev) {
@@ -784,13 +845,15 @@ function formatSet(type, s) {
 }
 
 async function renderWorkout(dayId) {
+  hideNav();
   root.innerHTML = `
     <div class="top">
       <h1 id="w-title">Entreno</h1>
-      <button type="button" class="secondary" id="back" style="min-height:44px;padding:0 16px;font-size:14px">Volver</button>
+      <button type="button" class="back" id="back" aria-label="Volver">←</button>
     </div>
+    <div class="progress-wrap"><div class="progress"><div id="bar"></div></div><p class="muted" id="prog"></p></div>
     <div id="w-msg" class="msg hidden"></div>
-    <div id="w-list"><p class="muted">Cargando…</p></div>`;
+    <div id="w-list" class="stack"><p class="muted">Cargando…</p></div>`;
   document.getElementById('back').addEventListener('click', start);
 
   const { data: day, error } = await db
@@ -853,8 +916,8 @@ async function renderWorkout(dayId) {
       void done;
     }
     return `
-      <div class="card w-ex" data-id="${esc(it.id)}" data-type="${esc(type)}" style="margin-bottom:12px">
-        <div class="item-head"><strong>${esc(it.exercises.name)}</strong></div>
+      <div class="card w-ex ${mine.length ? 'done' : ''}" data-id="${esc(it.id)}" data-type="${esc(type)}">
+        <div class="item-head"><div class="ex-title"><span class="num sm">${items.indexOf(it) + 1}</span><strong>${esc(it.exercises.name)}</strong></div><span class="doneflag" aria-label="Hecho">${ICONS.check}</span></div>
         <p class="muted">${esc(meta.join(' · '))}</p>
         ${it.note ? `<p>${esc(it.note)}</p>` : ''}
         ${notesFor[it.id] ? `<p class="coach-note"><strong>Tu entrenador:</strong> ${esc(notesFor[it.id].body)}</p>` : ''}
@@ -865,6 +928,14 @@ async function renderWorkout(dayId) {
         <p class="muted w-status" aria-live="polite">${mine.length ? 'Ya guardado hoy. Si lo vuelves a guardar, se sustituye.' : ''}</p>
       </div>`;
   }).join('');
+
+  function updateProgress() {
+    const total = document.querySelectorAll('.w-ex').length;
+    const done = document.querySelectorAll('.w-ex.done').length;
+    document.getElementById('bar').style.width = (total ? (done / total) * 100 : 0) + '%';
+    document.getElementById('prog').textContent = done === total && total ? '¡Entreno completo! 💪' : done + ' de ' + total + ' ejercicios guardados';
+  }
+  updateProgress();
 
   // Rellenamos lo ya guardado hoy.
   document.querySelectorAll('.w-ex').forEach((card) => {
@@ -902,6 +973,7 @@ async function renderWorkout(dayId) {
     const ins = del.error ? del : await db.from('set_logs').insert(rows);
     setBusy(button, false, 'Guardar ejercicio');
     status.textContent = ins.error ? friendlyError(ins.error) : 'Guardado ✓ (' + rows.length + (rows.length === 1 ? ' serie)' : ' series)');
+    if (!ins.error) { card.classList.add('done'); updateProgress(); }
   });
 }
 
@@ -931,10 +1003,11 @@ function trendOf(type, sessions) {
 }
 
 async function renderResults(studentId, studentName) {
+  hideNav();
   root.innerHTML = `
     <div class="top">
       <h1>${esc(studentName)}</h1>
-      <button type="button" class="secondary" id="back" style="min-height:44px;padding:0 16px;font-size:14px">Volver</button>
+      <button type="button" class="back" id="back" aria-label="Volver">←</button>
     </div>
     <div id="r-msg" class="msg hidden"></div>
     <div id="r-list"><p class="muted">Cargando…</p></div>`;

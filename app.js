@@ -983,30 +983,65 @@ async function renderWorkout(dayId) {
 
 // ---------- rangos y figura del cuerpo ----------
 
-const RANKS = [
-  { name: 'Principiante', color: '#8B93A1' },
-  { name: 'Novato', color: '#4DA3FF' },
-  { name: 'Intermedio', color: '#2DD4A7' },
-  { name: 'Avanzado', color: '#C6F135' },
-  { name: 'Élite', color: '#FF9F1C' },
+// 9 niveles, cada uno con 3 subniveles (3 es el más bajo y 1 el más alto, como en los juegos).
+const TIERS = [
+  { name: 'Hierro', color: '#6E7A8C' },
+  { name: 'Bronce', color: '#CD7F32' },
+  { name: 'Plata', color: '#C3CBD6' },
+  { name: 'Oro', color: '#FFC83D' },
+  { name: 'Platino', color: '#4FD8E0' },
+  { name: 'Esmeralda', color: '#2ECC71' },
+  { name: 'Diamante', color: '#5AA9FF' },
+  { name: 'Maestro', color: '#A855F7' },
+  { name: 'Titán', color: '#FF4D5E' },
 ];
-const NO_DATA = '#2A2F38';
-// 1RM estimado / peso corporal para pasar a Novato, Intermedio, Avanzado y Élite (hombre).
+const NO_DATA = '#9AA1AD';
+// Fracción de la referencia "élite" de cada músculo a la que empieza cada nivel.
+const TIER_START = [0, 0.10, 0.22, 0.36, 0.50, 0.64, 0.78, 0.92, 1.10];
+const TITAN_WIDTH = 0.45;
+// 1RM estimado / peso corporal de referencia "élite" por músculo (hombre).
 // Son referencias aproximadas pensadas para el ejercicio principal de cada grupo; se afinarán con datos reales.
-const CUTS = {
-  'Pecho': [0.5, 0.9, 1.3, 1.7],
-  'Espalda': [0.5, 0.8, 1.1, 1.5],
-  'Hombros': [0.3, 0.5, 0.75, 1.0],
-  'Bíceps': [0.2, 0.35, 0.55, 0.8],
-  'Tríceps': [0.2, 0.4, 0.65, 0.95],
-  'Antebrazo y agarre': [0.3, 0.6, 1.0, 1.4],
-  'Core': [0.2, 0.4, 0.7, 1.0],
-  'Cuádriceps': [0.6, 1.0, 1.5, 2.0],
-  'Isquiosurales': [0.6, 1.0, 1.5, 2.0],
-  'Glúteos': [0.7, 1.2, 1.8, 2.4],
-  'Gemelos y tobillo': [0.6, 1.0, 1.5, 2.0],
+const ELITE = {
+  'Pecho': 1.7,
+  'Espalda': 1.5,
+  'Hombros': 1.0,
+  'Bíceps': 0.8,
+  'Tríceps': 0.95,
+  'Antebrazo y agarre': 1.4,
+  'Core': 1.0,
+  'Cuádriceps': 2.0,
+  'Isquiosurales': 2.0,
+  'Glúteos': 2.4,
+  'Gemelos y tobillo': 2.0,
 };
 const FEMALE_FACTOR = 0.65;
+
+function mixColor(hex, amount) {
+  // amount > 0 aclara, amount < 0 oscurece.
+  const n = parseInt(hex.slice(1), 16);
+  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => Math.round(amount >= 0 ? c + (255 - c) * amount : c * (1 + amount)));
+  return '#' + ch.map((c) => c.toString(16).padStart(2, '0')).join('');
+}
+
+// Nivel 0..26 → { tier 0..8, sub 0..2 (0 = subnivel 3, 2 = subnivel 1) }
+function levelParts(level) { return { tier: Math.floor(level / 3), sub: level % 3 }; }
+function levelName(level) { const p = levelParts(level); return TIERS[p.tier].name + ' ' + (3 - p.sub); }
+function levelColor(level) {
+  const p = levelParts(level);
+  return mixColor(TIERS[p.tier].color, [-0.14, 0, 0.16][p.sub]);
+}
+function levelFromFraction(f) {
+  let tier = 0;
+  TIER_START.forEach((st, i) => { if (f >= st) tier = i; });
+  const width = tier < 8 ? TIER_START[tier + 1] - TIER_START[tier] : TITAN_WIDTH;
+  const sub = Math.min(2, Math.floor((f - TIER_START[tier]) / (width / 3)));
+  return tier * 3 + sub;
+}
+function fractionForLevel(level) {
+  const { tier, sub } = levelParts(level);
+  const width = tier < 8 ? TIER_START[tier + 1] - TIER_START[tier] : TITAN_WIDTH;
+  return TIER_START[tier] + sub * (width / 3);
+}
 
 function computeRanks(logs, bw, sex) {
   const factor = sex === 'mujer' ? FEMALE_FACTOR : 1;
@@ -1020,62 +1055,169 @@ function computeRanks(logs, bw, sex) {
     if (load <= 0) return;
     const e1rm = load * (1 + Math.min(l.reps, 12) / 30);
     const groups = ex.muscle_group === 'Piernas (general)' ? ['Cuádriceps', 'Glúteos'] : [ex.muscle_group];
-    groups.forEach((g) => { if (CUTS[g] && (!best[g] || e1rm > best[g])) best[g] = e1rm; });
+    groups.forEach((g) => { if (ELITE[g] && (!best[g] || e1rm > best[g])) best[g] = e1rm; });
   });
   const out = {};
-  Object.keys(CUTS).forEach((g) => {
+  Object.keys(ELITE).forEach((g) => {
     const e = best[g];
-    if (!e) { out[g] = { level: -1, e1rm: null, next: null }; return; }
-    const ratio = e / bw / factor;
-    let level = 0;
-    CUTS[g].forEach((c, i) => { if (ratio >= c) level = i + 1; });
-    out[g] = { level, e1rm: e, next: level < 4 ? CUTS[g][level] * bw * factor : null };
+    if (!e) { out[g] = { level: -1, frac: null, e1rm: null, next: null, toNext: null }; return; }
+    const refKg = ELITE[g] * bw * factor;
+    const frac = e / refKg;
+    const level = levelFromFraction(frac);
+    let next = null;
+    let progress = 1;
+    if (level < 26) {
+      const lo = fractionForLevel(level);
+      const hi = fractionForLevel(level + 1);
+      next = hi * refKg;
+      progress = Math.max(0, Math.min(1, (frac - lo) / (hi - lo)));
+    }
+    out[g] = { level, frac, e1rm: e, next, progress };
   });
   return out;
 }
 
-function figureSvg(ranks) {
-  const c = (g) => (ranks[g] && ranks[g].level >= 0 ? RANKS[ranks[g].level].color : NO_DATA);
-  const r = (g, x, y, w, h, rx) => `<rect class="mz" data-g="${esc(g)}" x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${c(g)}"/>`;
-  const e = (g, cx, cy, rx, ry) => `<ellipse class="mz" data-g="${esc(g)}" cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${c(g)}"/>`;
-  const front = [
-    '<circle cx="60" cy="22" r="14" fill="#343A45"/><rect x="54" y="34" width="12" height="10" rx="4" fill="#343A45"/>',
-    e('Hombros', 32, 56, 13, 11), e('Hombros', 88, 56, 13, 11),
-    r('Pecho', 36, 52, 22, 26, 9), r('Pecho', 62, 52, 22, 26, 9),
-    r('Core', 40, 82, 40, 52, 10),
-    r('Bíceps', 14, 66, 16, 36, 8), r('Bíceps', 90, 66, 16, 36, 8),
-    r('Antebrazo y agarre', 10, 106, 15, 44, 7), r('Antebrazo y agarre', 95, 106, 15, 44, 7),
-    r('Cuádriceps', 36, 140, 22, 72, 10), r('Cuádriceps', 62, 140, 22, 72, 10),
-    r('Gemelos y tobillo', 38, 218, 18, 62, 8), r('Gemelos y tobillo', 64, 218, 18, 62, 8),
-  ].join('');
-  const back = [
-    '<circle cx="180" cy="22" r="14" fill="#343A45"/><rect x="174" y="34" width="12" height="10" rx="4" fill="#343A45"/>',
-    e('Hombros', 152, 56, 13, 11), e('Hombros', 208, 56, 13, 11),
-    r('Espalda', 156, 52, 48, 66, 14),
-    r('Tríceps', 134, 66, 16, 36, 8), r('Tríceps', 210, 66, 16, 36, 8),
-    r('Antebrazo y agarre', 130, 106, 15, 44, 7), r('Antebrazo y agarre', 215, 106, 15, 44, 7),
-    r('Glúteos', 156, 122, 24, 30, 12), r('Glúteos', 180, 122, 24, 30, 12),
-    r('Isquiosurales', 156, 156, 22, 58, 10), r('Isquiosurales', 182, 156, 22, 58, 10),
-    r('Gemelos y tobillo', 158, 220, 18, 60, 8), r('Gemelos y tobillo', 184, 220, 18, 60, 8),
-  ].join('');
-  return `<svg class="figure" viewBox="0 0 240 290" role="img" aria-label="Figura del cuerpo coloreada por nivel">${front}${back}</svg>
-    <div class="fig-labels"><span>Delante</span><span>Detrás</span></div>`;
+function overallLevel(ranks) {
+  const withData = Object.values(ranks).filter((r) => r.level >= 0);
+  if (!withData.length) return { level: -1, count: 0 };
+  const mean = withData.reduce((a, r) => a + r.frac, 0) / withData.length;
+  return { level: levelFromFraction(mean), count: withData.length };
 }
 
-function ranksHtml(ranks) {
-  const groups = Object.keys(CUTS);
-  const legend = RANKS.map((x) => `<span class="leg"><i style="background:${x.color}"></i>${x.name}</span>`).join('');
+// Insignia (escudo) de cada nivel, dibujada con formas sencillas. lit = cuántas marcas se iluminan (1..3).
+function badgeSvg(tier, lit, size) {
+  const col = TIERS[tier].color;
+  const light = mixColor(col, 0.45);
+  const dark = mixColor(col, -0.35);
+  const id = 'bg' + tier + '_' + Math.random().toString(36).slice(2, 7);
+  const SH = 'M24,3 L42,9 V24 C42,35 34,43 24,46 C14,43 6,35 6,24 V9 Z';
+  const star = (cx, cy, r) => {
+    let p = '';
+    for (let i = 0; i < 10; i++) {
+      const rad = (Math.PI / 5) * i - Math.PI / 2;
+      const rr = i % 2 ? r * 0.45 : r;
+      p += (i ? 'L' : 'M') + (cx + rr * Math.cos(rad)).toFixed(1) + ',' + (cy + rr * Math.sin(rad)).toFixed(1);
+    }
+    return p + 'Z';
+  };
+  const deco = [
+    `<path d="M24,5 L43,40 H5 Z" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M24,17 L33,34 H15 Z" fill="${dark}" fill-opacity=".45"/>`,
+    `<path d="${SH}" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M24,10 L36,14 V24 C36,31 31,37 24,40 C17,37 12,31 12,24 V14 Z" fill="none" stroke="${light}" stroke-width="2"/>`,
+    `<path d="${SH}" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M10,18 L24,26 L38,18 V25 L24,33 L10,25 Z" fill="${light}" fill-opacity=".85"/>`,
+    `<path d="${SH}" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="${star(24, 25, 11)}" fill="${light}" stroke="${dark}" stroke-width="1"/>`,
+    `<path d="${SH}" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M24,12 L35,25 L24,38 L13,25 Z" fill="${light}" stroke="${dark}" stroke-width="1.2"/>`,
+    `<path d="M24,3 L42,13 V33 L24,45 L6,33 V13 Z" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M24,10 L35,16 V30 L24,38 L13,30 V16 Z" fill="${light}" fill-opacity=".8"/><path d="M13,16 L24,23 L35,16 M24,23 V38" fill="none" stroke="${dark}" stroke-width="1"/>`,
+    `<path d="M12,9 H36 L45,20 L24,45 L3,20 Z" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M3,20 H45 M12,9 L18,20 L24,45 L30,20 L36,9 M18,20 L24,9 L30,20" fill="none" stroke="${light}" stroke-width="1.2"/>`,
+    `<path d="M6,12 C-3,13 -3,27 7,31 L11,22 Z M42,12 C51,13 51,27 41,31 L37,22 Z" fill="${dark}"/><path d="${SH}" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="${star(24, 25, 11)}" fill="${light}" stroke="${dark}" stroke-width="1"/>`,
+    `<path d="M10,13 L15,4 L24,11 L33,4 L38,13 Z" fill="${light}" stroke="${dark}" stroke-width="1.5" stroke-linejoin="round"/><path d="M24,10 L41,15 V26 C41,35 33,42 24,45 C15,42 7,35 7,26 V15 Z" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M24,18 C31,24 30,33 24,37 C18,33 17,24 24,18 Z" fill="${light}" stroke="${dark}" stroke-width="1"/>`,
+  ][tier];
+  const pips = [0, 1, 2].map((i) => `<circle cx="${17 + i * 7}" cy="52" r="2.4" fill="${i < lit ? '#fff' : 'rgba(255,255,255,.22)'}"/>`).join('');
+  const h = Math.round(size * 56 / 48);
+  return `<svg class="badge" width="${size}" height="${h}" viewBox="-6 0 60 56" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${light}"/><stop offset="1" stop-color="${col}"/></linearGradient></defs>${deco}${pips}</svg>`;
+}
+function levelBadge(level, size) {
+  const p = levelParts(level);
+  return badgeSvg(p.tier, p.sub + 1, size);
+}
+
+// Figura sencilla: silueta gris clara con los músculos como zonas de color separadas por líneas blancas.
+// Cada forma está dibujada solo para el lado izquierdo y se refleja para el derecho.
+const HAND = 'M-6,-9 L6,-9 L6,0 L-6,0 Z M-6,0 C-7,8 -7.5,18 -7,26 C-6.8,31 -5.5,33 -4.5,32 C-3.8,34 -2.5,35 -2,33 C-1.5,36 0.2,37 0.8,34 C1.5,36.5 3.2,36 3.4,33 C4.4,34 6,32 6,28 C6.8,20 7,8 6,0 Z M6,5 C9.5,9 11.5,15 11,20 C10.5,23 8.5,22.5 8,19 C7.5,15 6.5,11 5.5,9 Z';
+const FOOT = 'M-8,0 L8,0 C9,8 11,15 11,21 C11.5,24 11,26 9.5,27 C9,30 6.5,30 6,27.5 C5.5,30.5 3,30.5 2.5,28 C2,30.5 -0.5,30.5 -1,28 C-1.5,30.5 -4,30 -4.5,27.5 C-5.5,29.5 -8,28.5 -8.5,26 C-10.5,25 -11,23 -11,20 C-11,14 -9,8 -8,0 Z';
+const HEAD = 'M100,7 C111,7 117,15 117,27 C117,35 115,41 112,46 C109,53 105,57 100,58 Z M116.5,26 C120.5,25 121,34 117.5,36 Z';
+const NECK = 'M100,50 L90,49 C90,60 88,68 84,74 L100,80 Z';
+const FIG_M = {
+  torso: 'M100,66 L86,68 C66,72 46,80 38,94 C36,108 44,122 54,134 C62,150 70,162 71,178 C71,194 66,208 62,224 L100,232 Z',
+  arm: 'M42,88 C30,88 22,98 20,114 C18,136 18,156 18,176 C16,192 12,206 13,222 C14,234 16,240 18,246 L29,248 C32,232 40,210 43,192 C44,176 48,156 53,138 C55,122 52,102 42,88 Z',
+  leg: 'M100,224 L64,218 C57,236 50,262 51,290 C52,310 57,326 59,338 C57,352 53,366 55,380 C57,394 60,404 63,418 L80,418 C83,404 88,392 89,378 C90,362 88,348 87,338 C89,322 93,302 96,278 L100,250 Z',
+  hand: 'translate(23.5 246) rotate(6) scale(1.25)',
+  foot: 'translate(71.5 418)',
+};
+const FIG_F = {
+  torso: 'M100,68 L88,70 C72,74 54,80 47,90 C45,104 51,116 58,128 C64,140 73,152 74,166 C74,180 67,194 61,208 C57,218 57,228 59,238 L100,240 Z',
+  arm: 'M47,90 C39,90 33,98 31,112 C29,134 29,154 29,174 C28,194 25,214 26,230 C26,238 27,242 28,246 L38,248 C41,232 46,210 48,192 C50,176 52,156 55,140 C56,124 53,104 47,90 Z',
+  leg: 'M100,236 L60,232 C54,248 51,272 52,296 C53,312 57,326 59,338 C58,352 55,366 57,380 C59,394 62,404 64,418 L80,418 C82,404 87,392 88,378 C89,362 88,348 87,338 C89,322 93,302 96,278 L100,254 Z',
+  hand: 'translate(33 247) rotate(5) scale(1.15)',
+  foot: 'translate(72 418) scale(.95)',
+};
+// Zonas de color (se recortan con la silueta, por eso pueden ser generosas).
+const SHOULDER = 'M46,82 C30,80 16,94 16,112 C16,128 26,138 42,136 C54,132 56,114 56,100 C56,90 52,84 46,82 Z';
+const ARM_UP = 'M32,128 C46,126 54,146 50,164 C46,182 26,184 21,166 C17,148 22,130 32,128 Z';
+const ARM_LOW = 'M26,186 C38,186 42,200 40,220 C37,238 31,250 23,254 C13,250 15,230 17,212 C19,196 21,186 26,186 Z';
+const CALF_FRONT = 'M68,342 C85,342 90,372 83,394 C80,410 62,412 58,396 C54,378 55,348 68,342 Z';
+function absBlocks() {
+  const rows = [[130, 15, 82], [148, 15, 82], [166, 15, 83], [184, 14, 86]];
+  return rows.map(([y, h, xl]) => `M98.5,${y} L${xl + 5},${y} Q${xl},${y} ${xl},${y + 5} L${xl},${y + h - 5} Q${xl},${y + h} ${xl + 5},${y + h} L98.5,${y + h} Z`);
+}
+const FRONT = {
+  Hombros: [SHOULDER],
+  Pecho: ['M99,82 C88,76 68,78 52,86 C44,96 46,112 54,122 C68,134 88,134 99,128 Z'],
+  Core: [...absBlocks(), 'M78,130 C70,136 66,152 67,172 C67,188 65,200 63,210 L78,200 C76,180 76,150 78,130 Z'],
+  'Bíceps': [ARM_UP],
+  'Antebrazo y agarre': [ARM_LOW],
+  'Cuádriceps': ['M98,236 C86,240 74,252 68,272 C64,290 62,314 66,334 C74,338 86,338 92,332 C97,312 99,290 99,262 Z', 'M62,242 C52,262 48,288 50,314 C51,324 56,330 62,334 C61,312 62,290 68,268 C68,256 66,246 62,242 Z'],
+  'Gemelos y tobillo': [CALF_FRONT],
+};
+const ARM_ZONES = ['Hombros', 'Bíceps', 'Tríceps', 'Antebrazo y agarre'];
+const FRONT_BASE = ['M98,62 L86,68 C66,72 48,80 42,90 C62,88 86,80 98,76 Z'];
+const BACK = {
+  Hombros: [SHOULDER],
+  Espalda: ['M50,100 C46,120 52,138 62,156 C70,170 80,182 90,188 L99,188 L99,152 C82,138 62,122 50,100 Z', 'M54,92 C48,100 50,110 56,116 C66,114 74,108 80,100 C72,94 62,90 54,92 Z', 'M99,58 L86,64 C66,70 46,80 40,92 C52,108 80,126 99,152 Z'],
+  'Tríceps': [ARM_UP],
+  'Antebrazo y agarre': [ARM_LOW],
+  'Glúteos': ['M99,198 C86,192 60,196 52,214 C50,234 68,252 88,252 C96,252 99,246 99,240 Z'],
+  Isquiosurales: ['M99,252 C86,254 70,264 62,286 C58,306 60,326 64,340 L96,340 L99,292 Z'],
+  'Gemelos y tobillo': ['M84,344 C92,354 92,380 85,398 C78,402 72,398 72,384 C72,366 76,352 84,344 Z', 'M62,344 C54,358 54,380 61,398 C66,404 72,398 72,384 C72,366 68,352 62,344 Z'],
+};
+const BACK_BASE = ['M99,152 L90,154 C84,168 84,182 90,196 L99,198 Z'];
+
+function figureSvg(ranks, sex) {
+  const F = sex === 'mujer' ? FIG_F : FIG_M;
+  const color = (g) => (ranks[g] && ranks[g].level >= 0 ? levelColor(ranks[g].level) : NO_DATA);
+  const mirror = (d, attrs, t) => `<path d="${d}" ${t ? 'transform="' + t + '"' : ''} ${attrs || ''}/><path d="${d}" transform="translate(200 0) scale(-1 1) ${t || ''}" ${attrs || ''}/>`;
+  const mirrorAll = (list, attrs, t) => list.map((d) => mirror(d, attrs, t)).join('');
+  const shapes = (attrs) => mirrorAll([HEAD, NECK, F.torso, F.arm, F.leg], attrs) + mirror(HAND, attrs, F.hand) + mirror(FOOT, attrs, F.foot);
+  const view = (zones, base, dx) => `
+    <g transform="translate(${dx} 0)">
+      <g fill="${NO_DATA}" stroke="none">${shapes()}</g>
+      <g clip-path="url(#fclip)">
+        <g class="base" fill="${NO_DATA}">${mirrorAll(base)}</g>
+        ${Object.keys(zones).map((g) => { const t = sex === 'mujer' && ARM_ZONES.includes(g) ? 'translate(15.9 0) scale(.72 1)' : ''; return `<g class="mz" data-g="${esc(g)}" fill="${color(g)}">${mirrorAll(zones[g], '', t)}${mirrorAll(zones[g], 'class="sh" fill="url(#fshine)"', t)}</g>`; }).join('')}
+      </g>
+    </g>`;
+  return `<svg class="figure" viewBox="0 0 420 462" role="img" aria-label="Figura del cuerpo coloreada por nivel">
+    <defs>
+      <linearGradient id="fshine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient>
+      <clipPath id="fclip">${shapes()}</clipPath>
+    </defs>
+    ${view(FRONT, FRONT_BASE, 0)}
+    ${view(BACK, BACK_BASE, 220)}
+  </svg>
+  <div class="fig-labels"><span>Delante</span><span>Detrás</span></div>`;
+}
+
+function ranksHtml(ranks, sex) {
+  const groups = Object.keys(ELITE);
+  const ov = overallLevel(ranks);
+  const hero = ov.level >= 0
+    ? `<div class="hero rank-hero"><div class="hero-badge">${levelBadge(ov.level, 76)}</div><div><p class="eyebrow">Nivel general</p><h2 class="hero-title">${esc(levelName(ov.level))}</h2><p class="muted">Media de ${ov.count} ${ov.count === 1 ? 'músculo' : 'músculos'} con datos</p></div></div>`
+    : `<div class="empty"><strong>Aún no tienes nivel</strong><p class="muted">Registra series con kilos y repeticiones y aquí aparecerá tu rango.</p></div>`;
+  const legend = TIERS.map((t, i) => `<div class="leg-item">${badgeSvg(i, 3, 36)}<span>${esc(t.name)}</span></div>`).join('');
   const list = groups.map((g) => {
     const rk = ranks[g];
-    const name = rk.level >= 0 ? RANKS[rk.level].name : 'Sin datos';
-    const color = rk.level >= 0 ? RANKS[rk.level].color : NO_DATA;
-    const pct = rk.level >= 0 ? (rk.level + 1) * 20 : 0;
-    return `<div class="rank-row" data-g="${esc(g)}"><div class="rank-top"><strong>${esc(g)}</strong><span style="color:${rk.level >= 0 ? color : 'var(--muted)'}">${name}</span></div>
-      <div class="progress"><div style="width:${pct}%;background:${color}"></div></div></div>`;
+    if (rk.level < 0) {
+      return `<div class="rank-row" data-g="${esc(g)}"><div class="rank-badge rb-empty"></div><div class="rank-main"><div class="rank-top"><strong>${esc(g)}</strong><span class="muted">Sin datos</span></div><div class="progress"><div style="width:0"></div></div></div></div>`;
+    }
+    const color = levelColor(rk.level);
+    return `<div class="rank-row" data-g="${esc(g)}"><div class="rank-badge">${levelBadge(rk.level, 40)}</div><div class="rank-main"><div class="rank-top"><strong>${esc(g)}</strong><span style="color:${color}">${esc(levelName(rk.level))}</span></div>
+      <div class="progress"><div style="width:${Math.round(rk.progress * 100)}%;background:${color}"></div></div></div></div>`;
   }).join('');
-  return `<div class="card fig-card">${figureSvg(ranks)}<div class="legend">${legend}</div>
+  return `${hero}
+    <div class="card fig-card">${figureSvg(ranks, sex)}
       <p class="muted" id="rank-info">Toca un músculo para ver su detalle.</p></div>
     <section><h2 class="sec">Por músculo</h2><div class="list">${list}</div></section>
+    <section><h2 class="sec">Todos los niveles</h2><div class="card"><div class="legend-grid">${legend}</div>
+      <p class="muted">Cada nivel tiene 3 subniveles: el 3 es el más bajo y el 1 el más alto. Por ejemplo, Plata 3 → Plata 2 → Plata 1 → Oro 3.</p></div></section>
     <p class="muted">Nivel estimado con tu mejor serie de cada músculo (método Normal), tu peso corporal y tu sexo. Es una referencia aproximada de la beta.</p>`;
 }
 
@@ -1085,13 +1227,17 @@ function bindRankInfo(container, ranks) {
     const info = container.querySelector('#rank-info');
     if (!rk || !info) return;
     if (rk.level < 0) { info.textContent = g + ': todavía sin datos. Registra series con kilos y repeticiones en ejercicios de este músculo.'; return; }
-    let text = g + ': ' + RANKS[rk.level].name + ' · 1RM estimado ' + Math.round(rk.e1rm) + ' kg.';
-    if (rk.next) text += ' Para el siguiente nivel (' + RANKS[rk.level + 1].name + '): ' + Math.round(rk.next) + ' kg.';
+    let text = g + ': ' + levelName(rk.level) + ' · 1RM estimado ' + Math.round(rk.e1rm) + ' kg.';
+    if (rk.next) text += ' Para ' + levelName(rk.level + 1) + ': ' + Math.round(rk.next) + ' kg.';
+    else text += ' ¡Es el nivel máximo!';
     info.textContent = text;
   };
   container.addEventListener('click', (event) => {
     const t = event.target.closest('[data-g]');
-    if (t) show(t.dataset.g);
+    if (!t) return;
+    container.querySelectorAll('.mz.sel').forEach((el) => el.classList.remove('sel'));
+    container.querySelectorAll('.mz[data-g="' + t.dataset.g + '"]').forEach((el) => el.classList.add('sel'));
+    show(t.dataset.g);
   });
 }
 
@@ -1116,7 +1262,7 @@ async function renderRanks() {
   }
   try {
     const ranks = await fetchRanks(me.id, Number(me.body_weight), me.sex);
-    box.innerHTML = ranksHtml(ranks);
+    box.innerHTML = ranksHtml(ranks, me.sex);
     bindRankInfo(box, ranks);
   } catch (error) {
     box.innerHTML = '';
@@ -1209,7 +1355,7 @@ async function renderResults(studentId, studentName) {
     }
     try {
       const ranks = await fetchRanks(studentId, Number(sp.body_weight), sp.sex);
-      box.innerHTML = ranksHtml(ranks);
+      box.innerHTML = ranksHtml(ranks, sp.sex);
       bindRankInfo(box, ranks);
     } catch (error) {
       box.innerHTML = '<p class="muted">No he podido calcular los rangos. ' + esc(friendlyError(error)) + '</p>';

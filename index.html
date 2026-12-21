@@ -128,10 +128,15 @@ body.has-nav main { padding-bottom: 100px; }
 .w-ex.done .doneflag { display: flex; }
 .w-ex .setrow > span { font-size: 13px; }
 #my-plans { display: flex; flex-direction: column; gap: 20px; }
-.fig-card { align-items: center; }
-.figure { width: 100%; max-width: 320px; height: auto; }
-.figure .mz { cursor: pointer; stroke: #0F1115; stroke-width: 1.5; }
-.fig-labels { display: flex; justify-content: space-around; width: 100%; max-width: 320px; font-size: 12px; color: var(--muted); }
+.fig-card { align-items: center; background: #08090B; }
+.figure { width: 100%; max-width: 400px; height: auto; }
+.figure .mz { cursor: pointer; }
+.figure .mz path, .figure .base path { stroke: #fff; stroke-opacity: .9; stroke-width: 1.1; stroke-linejoin: round; }
+.figure .mz path.sh { stroke: none; pointer-events: none; }
+.figure .mz:hover { filter: brightness(1.15); }
+.figure .mz.sel { filter: drop-shadow(0 0 5px rgba(255,255,255,.95)); }
+.figure .mz.sel path:not(.sh) { stroke-width: 3; }
+.fig-labels { display: flex; justify-content: space-around; width: 100%; max-width: 400px; font-size: 12px; color: var(--muted); }
 .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 12px; font-size: 12px; color: var(--muted); }
 .leg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
 #rank-info { text-align: center; min-height: 40px; }
@@ -140,6 +145,16 @@ body.has-nav main { padding-bottom: 100px; }
 .rank-row .progress { height: 6px; }
 .rank-row .progress div { height: 100%; border-radius: 99px; }
 .nav button span { white-space: nowrap; }
+.rank-hero { flex-direction: row; align-items: center; gap: 16px; }
+.hero-badge { flex: none; }
+.rank-hero .hero-title { font-size: 28px; }
+.legend-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 8px; }
+.leg-item { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--text); text-align: center; }
+.rank-row { flex-direction: row; align-items: center; gap: 12px; }
+.rank-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.rank-badge { width: 40px; flex: none; display: flex; justify-content: center; }
+.rb-empty { height: 46px; border-radius: 12px; background: var(--field); opacity: .5; }
+.badge { display: block; }
 .hidden { display: none !important; }
 </style>
 </head>

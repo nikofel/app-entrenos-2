@@ -59,6 +59,8 @@ const ICONS = {
   dumbbell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/></svg>',
   plans: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h4"/></svg>',
   book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2z"/><path d="M4 19V5M9 8h6"/></svg>',
+  rank: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><path d="M8 10h8l-1.5 5h-5zM9.5 15l-1 6M14.5 15l1 6"/></svg>',
+  user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>',
   chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
@@ -75,7 +77,7 @@ function showNav(active) {
   const isCoach = me && me.role === 'coach';
   const items = isCoach
     ? [['home', 'Inicio', 'home'], ['plans', 'Planes', 'plans'], ['library', 'Biblioteca', 'book']]
-    : [['home', 'Entreno', 'dumbbell'], ['library', 'Biblioteca', 'book']];
+    : [['home', 'Entreno', 'dumbbell'], ['ranks', 'Rangos', 'rank'], ['library', 'Biblioteca', 'book'], ['profile', 'Perfil', 'user']];
   nav.innerHTML = '<div class="nav-in">' + items.map(([id, label, icon]) =>
     `<button type="button" data-nav="${id}" class="${id === active ? 'on' : ''}" ${id === active ? 'aria-current="page"' : ''}>${ICONS[icon]}<span>${label}</span></button>`
   ).join('') + '</div>';
@@ -87,6 +89,8 @@ function showNav(active) {
     if (b.dataset.nav === 'home') start();
     if (b.dataset.nav === 'plans') renderPlans();
     if (b.dataset.nav === 'library') renderLibrary();
+    if (b.dataset.nav === 'ranks') renderRanks();
+    if (b.dataset.nav === 'profile') renderProfile();
   };
 }
 
@@ -977,6 +981,187 @@ async function renderWorkout(dayId) {
   });
 }
 
+// ---------- rangos y figura del cuerpo ----------
+
+const RANKS = [
+  { name: 'Principiante', color: '#8B93A1' },
+  { name: 'Novato', color: '#4DA3FF' },
+  { name: 'Intermedio', color: '#2DD4A7' },
+  { name: 'Avanzado', color: '#C6F135' },
+  { name: 'Élite', color: '#FF9F1C' },
+];
+const NO_DATA = '#2A2F38';
+// 1RM estimado / peso corporal para pasar a Novato, Intermedio, Avanzado y Élite (hombre).
+// Son referencias aproximadas pensadas para el ejercicio principal de cada grupo; se afinarán con datos reales.
+const CUTS = {
+  'Pecho': [0.5, 0.9, 1.3, 1.7],
+  'Espalda': [0.5, 0.8, 1.1, 1.5],
+  'Hombros': [0.3, 0.5, 0.75, 1.0],
+  'Bíceps': [0.2, 0.35, 0.55, 0.8],
+  'Tríceps': [0.2, 0.4, 0.65, 0.95],
+  'Antebrazo y agarre': [0.3, 0.6, 1.0, 1.4],
+  'Core': [0.2, 0.4, 0.7, 1.0],
+  'Cuádriceps': [0.6, 1.0, 1.5, 2.0],
+  'Isquiosurales': [0.6, 1.0, 1.5, 2.0],
+  'Glúteos': [0.7, 1.2, 1.8, 2.4],
+  'Gemelos y tobillo': [0.6, 1.0, 1.5, 2.0],
+};
+const FEMALE_FACTOR = 0.65;
+
+function computeRanks(logs, bw, sex) {
+  const factor = sex === 'mujer' ? FEMALE_FACTOR : 1;
+  const best = {};
+  (logs || []).forEach((l) => {
+    const pe = l.plan_exercises;
+    if (!pe || pe.method !== 'Normal' || !pe.exercises) return;
+    const ex = pe.exercises;
+    if (ex.record_type !== 'kg_reps' || !l.reps) return;
+    const load = (l.weight || 0) + (ex.extra_load ? bw : 0);
+    if (load <= 0) return;
+    const e1rm = load * (1 + Math.min(l.reps, 12) / 30);
+    const groups = ex.muscle_group === 'Piernas (general)' ? ['Cuádriceps', 'Glúteos'] : [ex.muscle_group];
+    groups.forEach((g) => { if (CUTS[g] && (!best[g] || e1rm > best[g])) best[g] = e1rm; });
+  });
+  const out = {};
+  Object.keys(CUTS).forEach((g) => {
+    const e = best[g];
+    if (!e) { out[g] = { level: -1, e1rm: null, next: null }; return; }
+    const ratio = e / bw / factor;
+    let level = 0;
+    CUTS[g].forEach((c, i) => { if (ratio >= c) level = i + 1; });
+    out[g] = { level, e1rm: e, next: level < 4 ? CUTS[g][level] * bw * factor : null };
+  });
+  return out;
+}
+
+function figureSvg(ranks) {
+  const c = (g) => (ranks[g] && ranks[g].level >= 0 ? RANKS[ranks[g].level].color : NO_DATA);
+  const r = (g, x, y, w, h, rx) => `<rect class="mz" data-g="${esc(g)}" x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${c(g)}"/>`;
+  const e = (g, cx, cy, rx, ry) => `<ellipse class="mz" data-g="${esc(g)}" cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${c(g)}"/>`;
+  const front = [
+    '<circle cx="60" cy="22" r="14" fill="#343A45"/><rect x="54" y="34" width="12" height="10" rx="4" fill="#343A45"/>',
+    e('Hombros', 32, 56, 13, 11), e('Hombros', 88, 56, 13, 11),
+    r('Pecho', 36, 52, 22, 26, 9), r('Pecho', 62, 52, 22, 26, 9),
+    r('Core', 40, 82, 40, 52, 10),
+    r('Bíceps', 14, 66, 16, 36, 8), r('Bíceps', 90, 66, 16, 36, 8),
+    r('Antebrazo y agarre', 10, 106, 15, 44, 7), r('Antebrazo y agarre', 95, 106, 15, 44, 7),
+    r('Cuádriceps', 36, 140, 22, 72, 10), r('Cuádriceps', 62, 140, 22, 72, 10),
+    r('Gemelos y tobillo', 38, 218, 18, 62, 8), r('Gemelos y tobillo', 64, 218, 18, 62, 8),
+  ].join('');
+  const back = [
+    '<circle cx="180" cy="22" r="14" fill="#343A45"/><rect x="174" y="34" width="12" height="10" rx="4" fill="#343A45"/>',
+    e('Hombros', 152, 56, 13, 11), e('Hombros', 208, 56, 13, 11),
+    r('Espalda', 156, 52, 48, 66, 14),
+    r('Tríceps', 134, 66, 16, 36, 8), r('Tríceps', 210, 66, 16, 36, 8),
+    r('Antebrazo y agarre', 130, 106, 15, 44, 7), r('Antebrazo y agarre', 215, 106, 15, 44, 7),
+    r('Glúteos', 156, 122, 24, 30, 12), r('Glúteos', 180, 122, 24, 30, 12),
+    r('Isquiosurales', 156, 156, 22, 58, 10), r('Isquiosurales', 182, 156, 22, 58, 10),
+    r('Gemelos y tobillo', 158, 220, 18, 60, 8), r('Gemelos y tobillo', 184, 220, 18, 60, 8),
+  ].join('');
+  return `<svg class="figure" viewBox="0 0 240 290" role="img" aria-label="Figura del cuerpo coloreada por nivel">${front}${back}</svg>
+    <div class="fig-labels"><span>Delante</span><span>Detrás</span></div>`;
+}
+
+function ranksHtml(ranks) {
+  const groups = Object.keys(CUTS);
+  const legend = RANKS.map((x) => `<span class="leg"><i style="background:${x.color}"></i>${x.name}</span>`).join('');
+  const list = groups.map((g) => {
+    const rk = ranks[g];
+    const name = rk.level >= 0 ? RANKS[rk.level].name : 'Sin datos';
+    const color = rk.level >= 0 ? RANKS[rk.level].color : NO_DATA;
+    const pct = rk.level >= 0 ? (rk.level + 1) * 20 : 0;
+    return `<div class="rank-row" data-g="${esc(g)}"><div class="rank-top"><strong>${esc(g)}</strong><span style="color:${rk.level >= 0 ? color : 'var(--muted)'}">${name}</span></div>
+      <div class="progress"><div style="width:${pct}%;background:${color}"></div></div></div>`;
+  }).join('');
+  return `<div class="card fig-card">${figureSvg(ranks)}<div class="legend">${legend}</div>
+      <p class="muted" id="rank-info">Toca un músculo para ver su detalle.</p></div>
+    <section><h2 class="sec">Por músculo</h2><div class="list">${list}</div></section>
+    <p class="muted">Nivel estimado con tu mejor serie de cada músculo (método Normal), tu peso corporal y tu sexo. Es una referencia aproximada de la beta.</p>`;
+}
+
+function bindRankInfo(container, ranks) {
+  const show = (g) => {
+    const rk = ranks[g];
+    const info = container.querySelector('#rank-info');
+    if (!rk || !info) return;
+    if (rk.level < 0) { info.textContent = g + ': todavía sin datos. Registra series con kilos y repeticiones en ejercicios de este músculo.'; return; }
+    let text = g + ': ' + RANKS[rk.level].name + ' · 1RM estimado ' + Math.round(rk.e1rm) + ' kg.';
+    if (rk.next) text += ' Para el siguiente nivel (' + RANKS[rk.level + 1].name + '): ' + Math.round(rk.next) + ' kg.';
+    info.textContent = text;
+  };
+  container.addEventListener('click', (event) => {
+    const t = event.target.closest('[data-g]');
+    if (t) show(t.dataset.g);
+  });
+}
+
+async function fetchRanks(studentId, bw, sex) {
+  const { data, error } = await db
+    .from('set_logs')
+    .select('weight, reps, plan_exercises(method, exercises(muscle_group, record_type, extra_load))')
+    .eq('student_id', studentId)
+    .limit(5000);
+  if (error) throw error;
+  return computeRanks(data, bw, sex);
+}
+
+async function renderRanks() {
+  showNav('ranks');
+  root.innerHTML = `<div class="top"><h1>Mis rangos</h1></div><div id="rk" class="stack"><p class="muted">Cargando…</p></div>`;
+  const box = document.getElementById('rk');
+  if (!me.body_weight || !me.sex) {
+    box.innerHTML = `<div class="empty"><strong>Falta completar tu perfil</strong><p class="muted">Para calcular tu nivel necesito tu peso corporal y tu sexo.</p><button type="button" class="primary" id="go-profile">Completar perfil</button></div>`;
+    document.getElementById('go-profile').addEventListener('click', renderProfile);
+    return;
+  }
+  try {
+    const ranks = await fetchRanks(me.id, Number(me.body_weight), me.sex);
+    box.innerHTML = ranksHtml(ranks);
+    bindRankInfo(box, ranks);
+  } catch (error) {
+    box.innerHTML = '';
+    box.insertAdjacentHTML('beforebegin', `<div class="msg error">No he podido calcular tus rangos. ${esc(friendlyError(error))}</div>`);
+  }
+}
+
+async function renderProfile() {
+  showNav('profile');
+  root.innerHTML = `
+    <div class="top"><h1>Mi perfil</h1></div>
+    <form class="card" id="profile-form" novalidate>
+      <label>Nombre<input type="text" id="p-name" value="${esc(me.name || '')}" autocomplete="name"></label>
+      <label>Sexo
+        <select id="p-sex">
+          <option value="">Elige una opción</option>
+          <option value="hombre" ${me.sex === 'hombre' ? 'selected' : ''}>Hombre</option>
+          <option value="mujer" ${me.sex === 'mujer' ? 'selected' : ''}>Mujer</option>
+        </select>
+      </label>
+      <label>Peso corporal (kg)<input type="text" id="p-weight" inputmode="decimal" value="${esc(me.body_weight ?? '')}" placeholder="Ej.: 72,5"></label>
+      <p class="muted">Se usan solo para calcular tus rangos de fuerza. Tu entrenador también puede verlos.</p>
+      <div id="p-msg" class="msg hidden"></div>
+      <button type="submit" class="primary" id="p-save">Guardar</button>
+    </form>
+    <button type="button" class="link" id="logout">Cerrar sesión</button>`;
+  document.getElementById('logout').addEventListener('click', logout);
+  document.getElementById('profile-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const name = document.getElementById('p-name').value.trim();
+    const sex = document.getElementById('p-sex').value;
+    const weight = numOrNull(document.getElementById('p-weight').value);
+    if (!name) return showMessage('p-msg', 'Escribe tu nombre.');
+    if (!sex) return showMessage('p-msg', 'Elige tu sexo.');
+    if (weight === null || weight < 30 || weight > 300) return showMessage('p-msg', 'Escribe un peso corporal entre 30 y 300 kg.');
+    const button = document.getElementById('p-save');
+    setBusy(button, true, 'Guardando…');
+    const { error } = await db.from('profiles').update({ name, sex, body_weight: weight }).eq('id', me.id);
+    setBusy(button, false, 'Guardar');
+    if (error) return showMessage('p-msg', friendlyError(error) + ' (¿has ejecutado el archivo perfil-rangos.sql en Supabase?)');
+    me = { ...me, name, sex, body_weight: weight };
+    showMessage('p-msg', 'Perfil guardado ✓', 'ok');
+  });
+}
+
 // ---------- resultados (entrenador) ----------
 
 function sessionScore(type, sets) {
@@ -1010,8 +1195,26 @@ async function renderResults(studentId, studentName) {
       <button type="button" class="back" id="back" aria-label="Volver">←</button>
     </div>
     <div id="r-msg" class="msg hidden"></div>
+    <section><h2 class="sec">Rangos</h2><div id="r-ranks" class="stack"><p class="muted">Cargando…</p></div></section>
+    <h2 class="sec" style="margin:0">Resultados por ejercicio</h2>
     <div id="r-list"><p class="muted">Cargando…</p></div>`;
   document.getElementById('back').addEventListener('click', start);
+
+  (async () => {
+    const box = document.getElementById('r-ranks');
+    const { data: sp } = await db.from('profiles').select('id, name, body_weight, sex').eq('id', studentId).maybeSingle();
+    if (!sp || !sp.body_weight || !sp.sex) {
+      box.innerHTML = '<p class="muted">Este alumno aún no ha completado su peso y sexo en su perfil, así que no puedo calcular rangos.</p>';
+      return;
+    }
+    try {
+      const ranks = await fetchRanks(studentId, Number(sp.body_weight), sp.sex);
+      box.innerHTML = ranksHtml(ranks);
+      bindRankInfo(box, ranks);
+    } catch (error) {
+      box.innerHTML = '<p class="muted">No he podido calcular los rangos. ' + esc(friendlyError(error)) + '</p>';
+    }
+  })();
 
   const { data: plans, error } = await db
     .from('plans')

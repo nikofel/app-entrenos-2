@@ -268,10 +268,11 @@ function renderStudent(profile) {
   if (profile.coach_id) {
     body.innerHTML = `
       <div class="card">
-        <h2>Tu entrenador</h2>
-        <p>Ya estás vinculado a tu entrenador.</p>
-      </div>
-      <p class="muted" style="margin-top:16px">Próximamente: tu entreno del día y el registro de series.</p>`;
+        <h2>Mis entrenos</h2>
+        <p class="muted">Elige el día que te toca y anota tus series.</p>
+        <div id="my-plans"><p class="muted">Cargando…</p></div>
+      </div>`;
+    loadMyPlans();
     return;
   }
   body.innerHTML = `
@@ -283,7 +284,7 @@ function renderStudent(profile) {
       </label>
       <button type="submit" class="primary" id="link-submit">Vincular</button>
     </form>
-    <p class="muted" style="margin-top:16px">Próximamente: tu entreno del día y el registro de series.</p>`;
+    `;
   document.getElementById('link-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const code = document.getElementById('link-code').value.trim();
@@ -710,6 +711,184 @@ async function renderPlans(notice) {
       return;
     }
     await renderPlans('Plan borrado.');
+  });
+}
+
+// ---------- entreno del alumno ----------
+
+function localDate() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function shortDate(iso) {
+  const [, m, d] = iso.split('-');
+  return d + '/' + m;
+}
+
+function numOrNull(text) {
+  const n = parseFloat(String(text).replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+}
+
+async function loadMyPlans() {
+  const box = document.getElementById('my-plans');
+  const { data, error } = await db
+    .from('plans')
+    .select('id, name, created_at, plan_days(id, position, title)')
+    .eq('student_id', me.id)
+    .order('created_at', { ascending: false });
+  if (error) {
+    box.innerHTML = '';
+    showMessage('home-msg', 'No he podido cargar tus planes. ' + friendlyError(error));
+    return;
+  }
+  if (!data.length) {
+    box.innerHTML = '<p class="muted">Tu entrenador todavía no te ha asignado ningún plan.</p>';
+    return;
+  }
+  box.innerHTML = data.map((p) => {
+    const days = [...(p.plan_days || [])].sort((a, b) => a.position - b.position);
+    return `<div style="margin-top:12px"><strong>${esc(p.name)}</strong>
+      ${days.map((d) => `<button type="button" class="secondary day-btn" data-day="${esc(d.id)}">Día ${esc(d.position)} · ${esc(d.title)}</button>`).join('')}</div>`;
+  }).join('');
+  box.addEventListener('click', (event) => {
+    const b = event.target.closest('.day-btn');
+    if (b) renderWorkout(b.dataset.day);
+  });
+}
+
+function recordInputs(type, i, prev) {
+  const ph = (v) => (v === null || v === undefined ? '' : esc(v));
+  const p = prev || {};
+  if (type === 'kg_reps') {
+    return `<input type="text" inputmode="decimal" data-k="weight" placeholder="${ph(p.weight) || 'kg'}" aria-label="Kilos de la serie ${i}">
+            <input type="text" inputmode="numeric" data-k="reps" placeholder="${ph(p.reps) || 'reps'}" aria-label="Repeticiones de la serie ${i}">`;
+  }
+  if (type === 'tiempo') return `<input type="text" inputmode="numeric" data-k="seconds" placeholder="${ph(p.seconds) || 'segundos'}" aria-label="Segundos de la serie ${i}">`;
+  if (type === 'distancia') return `<input type="text" inputmode="decimal" data-k="weight" placeholder="${ph(p.weight) || 'metros'}" aria-label="Metros de la serie ${i}">`;
+  if (type === 'altura') return `<input type="text" inputmode="decimal" data-k="weight" placeholder="${ph(p.weight) || 'cm'}" aria-label="Altura de la serie ${i}">`;
+  return `<input type="text" inputmode="numeric" data-k="reps" placeholder="${ph(p.reps) || 'reps'}" aria-label="Repeticiones de la serie ${i}">`;
+}
+
+function formatSet(type, s) {
+  if (type === 'kg_reps') return (s.weight ?? '–') + ' kg × ' + (s.reps ?? '–');
+  if (type === 'tiempo') return (s.seconds ?? '–') + ' s';
+  if (type === 'distancia') return (s.weight ?? '–') + ' m';
+  if (type === 'altura') return (s.weight ?? '–') + ' cm';
+  return String(s.reps ?? '–');
+}
+
+async function renderWorkout(dayId) {
+  root.innerHTML = `
+    <div class="top">
+      <h1 id="w-title">Entreno</h1>
+      <button type="button" class="secondary" id="back" style="min-height:44px;padding:0 16px;font-size:14px">Volver</button>
+    </div>
+    <div id="w-msg" class="msg hidden"></div>
+    <div id="w-list"><p class="muted">Cargando…</p></div>`;
+  document.getElementById('back').addEventListener('click', start);
+
+  const { data: day, error } = await db
+    .from('plan_days')
+    .select('id, position, title, plans(name), plan_exercises(id, position, method, sets, reps, rest_seconds, note, exercises(name, record_type, per_side, warning))')
+    .eq('id', dayId)
+    .single();
+  if (error || !day) {
+    document.getElementById('w-list').innerHTML = '';
+    return showMessage('w-msg', 'No he podido cargar el entreno. ' + friendlyError(error));
+  }
+  document.getElementById('w-title').textContent = 'Día ' + day.position + ' · ' + day.title;
+  const items = [...day.plan_exercises].sort((a, b) => a.position - b.position);
+  const ids = items.map((it) => it.id);
+  const today = localDate();
+
+  const { data: logs, error: logError } = await db
+    .from('set_logs')
+    .select('plan_exercise_id, performed_on, set_number, weight, reps, seconds')
+    .in('plan_exercise_id', ids)
+    .eq('student_id', me.id)
+    .order('performed_on', { ascending: false });
+  if (logError) showMessage('w-msg', 'No he podido cargar tus registros anteriores. ' + friendlyError(logError));
+
+  // Para cada ejercicio: lo de hoy (si ya lo anotó) y la sesión anterior más reciente.
+  const todayLogs = {};
+  const previous = {};
+  (logs || []).forEach((l) => {
+    if (l.performed_on === today) {
+      (todayLogs[l.plan_exercise_id] = todayLogs[l.plan_exercise_id] || []).push(l);
+    } else {
+      const cur = previous[l.plan_exercise_id];
+      if (!cur) previous[l.plan_exercise_id] = { date: l.performed_on, sets: [l] };
+      else if (cur.date === l.performed_on) cur.sets.push(l);
+    }
+  });
+
+  document.getElementById('w-list').innerHTML = items.map((it) => {
+    const type = it.exercises.record_type;
+    const prev = previous[it.id];
+    const prevSets = prev ? [...prev.sets].sort((a, b) => a.set_number - b.set_number) : [];
+    const mine = todayLogs[it.id] || [];
+    const meta = [it.sets + ' × ' + it.reps];
+    if (it.method && it.method !== 'Normal') meta.push('Método: ' + it.method);
+    if (it.rest_seconds) meta.push('Pausa ' + it.rest_seconds + ' s');
+    if (it.exercises.per_side) meta.push('por cada lado');
+    let rows = '';
+    for (let n = 1; n <= it.sets; n++) {
+      const done = mine.find((m) => m.set_number === n) || {};
+      const pv = prevSets.find((m) => m.set_number === n);
+      rows += `<div class="setrow ${type === 'kg_reps' ? '' : 'one'}" data-n="${n}"><span class="muted">Serie ${n}</span>${recordInputs(type, n, pv)}</div>`;
+      void done;
+    }
+    return `
+      <div class="card w-ex" data-id="${esc(it.id)}" data-type="${esc(type)}" style="margin-bottom:12px">
+        <div class="item-head"><strong>${esc(it.exercises.name)}</strong></div>
+        <p class="muted">${esc(meta.join(' · '))}</p>
+        ${it.note ? `<p>${esc(it.note)}</p>` : ''}
+        ${it.exercises.warning ? `<p class="ex-warn">${esc(it.exercises.warning)}</p>` : ''}
+        <p class="muted">${prev ? 'Última vez (' + esc(shortDate(prev.date)) + '): ' + esc(prevSets.map((s) => formatSet(type, s)).join(' · ')) : 'Primera vez con este ejercicio.'}</p>
+        ${rows}
+        <button type="button" class="primary save-ex">Guardar ejercicio</button>
+        <p class="muted w-status" aria-live="polite">${mine.length ? 'Ya guardado hoy. Si lo vuelves a guardar, se sustituye.' : ''}</p>
+      </div>`;
+  }).join('');
+
+  // Rellenamos lo ya guardado hoy.
+  document.querySelectorAll('.w-ex').forEach((card) => {
+    (todayLogs[card.dataset.id] || []).forEach((l) => {
+      const row = card.querySelector('.setrow[data-n="' + l.set_number + '"]');
+      if (!row) return;
+      row.querySelectorAll('input').forEach((inp) => {
+        const v = l[inp.dataset.k];
+        if (v !== null && v !== undefined) inp.value = v;
+      });
+    });
+  });
+
+  document.getElementById('w-list').addEventListener('click', async (event) => {
+    const button = event.target.closest('.save-ex');
+    if (!button) return;
+    const card = button.closest('.w-ex');
+    const status = card.querySelector('.w-status');
+    const rows = [];
+    card.querySelectorAll('.setrow').forEach((row) => {
+      const rec = { student_id: me.id, plan_exercise_id: card.dataset.id, performed_on: today, set_number: Number(row.dataset.n), weight: null, reps: null, seconds: null };
+      let any = false;
+      row.querySelectorAll('input').forEach((inp) => {
+        if (inp.value.trim() === '') return;
+        const v = numOrNull(inp.value);
+        if (v === null) return;
+        rec[inp.dataset.k] = inp.dataset.k === 'weight' ? v : Math.round(v);
+        any = true;
+      });
+      if (any) rows.push(rec);
+    });
+    if (!rows.length) { status.textContent = 'Anota al menos una serie.'; return; }
+    setBusy(button, true, 'Guardando…');
+    const del = await db.from('set_logs').delete().eq('plan_exercise_id', card.dataset.id).eq('student_id', me.id).eq('performed_on', today);
+    const ins = del.error ? del : await db.from('set_logs').insert(rows);
+    setBusy(button, false, 'Guardar ejercicio');
+    status.textContent = ins.error ? friendlyError(ins.error) : 'Guardado ✓ (' + rows.length + (rows.length === 1 ? ' serie)' : ' series)');
   });
 }
 

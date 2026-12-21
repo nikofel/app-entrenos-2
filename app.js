@@ -1,10 +1,13 @@
-// App de entrenos · prealpha 0.1 · acceso y pantalla de inicio
+// App de entrenos · prealpha 0.3 · acceso, biblioteca y planes del entrenador
 
 const SUPABASE_URL = 'https://mxzldwqtorpnwhokkurw.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_su7cRiw62-gmGp-bNhYuHA_xyo8iSKJ'; // clave pública, pensada para ir en la app
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const root = document.getElementById('root');
+
+let me = null;       // perfil de la persona con sesión
+let draft = null;    // plan que el entrenador está montando
 
 // ---------- utilidades ----------
 
@@ -28,6 +31,7 @@ function friendlyError(error) {
   if (/rate limit/i.test(text)) return 'Demasiados intentos seguidos. Espera un minuto y vuelve a probar.';
   if (/violates foreign key/i.test(text)) return 'Ese código de entrenador no existe. Revísalo con tu entrenador.';
   if (/invalid input syntax for type uuid/i.test(text)) return 'El código de entrenador no tiene el formato correcto.';
+  if (/row-level security|permission denied/i.test(text)) return 'No tienes permiso para hacer eso. (' + text + ')';
   return 'Ha ocurrido un error: ' + text;
 }
 
@@ -41,6 +45,11 @@ function showMessage(id, text, kind) {
 function setBusy(button, busy, label) {
   button.disabled = busy;
   if (label) button.textContent = label;
+}
+
+function toInt(value, fallback) {
+  const n = parseInt(String(value).replace(/[^0-9-]/g, ''), 10);
+  return Number.isFinite(n) ? n : fallback;
 }
 
 // ---------- pantalla de acceso ----------
@@ -173,6 +182,7 @@ async function renderHome(user) {
     document.getElementById('logout').addEventListener('click', logout);
     return;
   }
+  me = profile;
 
   const isCoach = profile.role === 'coach';
   root.innerHTML = `
@@ -197,9 +207,15 @@ async function renderCoach(profile) {
   const body = document.getElementById('body');
   body.innerHTML = `
     <div class="card" style="margin-bottom:16px">
+      <h2>Planes de entrenamiento</h2>
+      <p class="muted">Crea un plan con los ejercicios de la biblioteca y asígnalo a un alumno.</p>
+      <button type="button" class="primary" id="new-plan">Nuevo plan</button>
+      <button type="button" class="secondary" id="open-plans">Mis planes</button>
+    </div>
+    <div class="card" style="margin-bottom:16px">
       <h2>Biblioteca de ejercicios</h2>
       <p class="muted">Busca entre los ejercicios disponibles por nombre, músculo o material.</p>
-      <button type="button" class="primary" id="open-library">Abrir biblioteca</button>
+      <button type="button" class="secondary" id="open-library">Abrir biblioteca</button>
     </div>
     <div class="card">
       <h2>Tu código de entrenador</h2>
@@ -211,10 +227,11 @@ async function renderCoach(profile) {
       <h2>Mis alumnos</h2>
       <div id="students"><p class="muted">Cargando…</p></div>
     </div>
-    <p class="muted" style="margin-top:16px">Próximamente: crear planes y ver resultados.</p>
   `;
 
-  document.getElementById('open-library').addEventListener('click', renderLibrary);
+  document.getElementById('new-plan').addEventListener('click', () => { draft = null; renderPlanEditor(); });
+  document.getElementById('open-plans').addEventListener('click', () => renderPlans());
+  document.getElementById('open-library').addEventListener('click', () => renderLibrary());
 
   document.getElementById('copy').addEventListener('click', async (event) => {
     try {
@@ -313,7 +330,7 @@ async function loadLibrary() {
   return data;
 }
 
-function exerciseHtml(ex) {
+function exerciseHtml(ex, picking) {
   const record = RECORD_LABELS[ex.record_type] || ex.record_type;
   const redundant = ex.record_type === 'kg_reps' && ex.alt_record_type === 'reps';
   const alt = ex.alt_record_type && !redundant
@@ -327,6 +344,7 @@ function exerciseHtml(ex) {
   if (ex.variant) lines.push(`<p><strong>Variante:</strong> ${esc(ex.variant)}</p>`);
   if (ex.tip) lines.push(`<p><strong>Clave técnica:</strong> ${esc(ex.tip)}</p>`);
   if (ex.warning) lines.push(`<p class="ex-warn">${esc(ex.warning)}</p>`);
+  if (picking) lines.push(`<button type="button" class="primary add-btn" data-id="${esc(ex.id)}">Añadir al día</button>`);
   return `
     <details class="ex">
       <summary><span class="ex-name">${esc(ex.name)}</span><span class="pill">${esc(ex.muscle_group)}</span></summary>
@@ -334,11 +352,14 @@ function exerciseHtml(ex) {
     </details>`;
 }
 
-async function renderLibrary() {
+// options.pick(ex): modo selección para el plan. options.onDone(): volver al plan.
+async function renderLibrary(options) {
+  const opts = options || {};
+  const picking = typeof opts.pick === 'function';
   root.innerHTML = `
     <div class="top">
-      <h1>Biblioteca</h1>
-      <button type="button" class="secondary" id="back" style="min-height:44px;padding:0 16px;font-size:14px">Volver</button>
+      <h1>${picking ? 'Añadir ejercicios' : 'Biblioteca'}</h1>
+      <button type="button" class="${picking ? 'primary' : 'secondary'}" id="back" style="min-height:44px;padding:0 16px;font-size:14px">${picking ? 'Listo' : 'Volver'}</button>
     </div>
     <div class="card">
       <label>Buscar
@@ -357,7 +378,7 @@ async function renderLibrary() {
     <div id="list"></div>
     <button type="button" class="secondary hidden" id="more">Mostrar más</button>
   `;
-  document.getElementById('back').addEventListener('click', start);
+  document.getElementById('back').addEventListener('click', picking ? opts.onDone : start);
 
   let all;
   try {
@@ -377,6 +398,12 @@ async function renderLibrary() {
   const searchable = all.map((e) => ({ e, text: plain(e.name + ' ' + (e.other_muscles || []).join(' ')) }));
   let shown = PAGE_SIZE;
   let filtered = [];
+  let added = 0;
+
+  function counterText() {
+    const base = filtered.length === 1 ? '1 ejercicio' : filtered.length + ' ejercicios';
+    return picking && added ? base + ' · añadidos a este día: ' + added : base;
+  }
 
   function apply(reset) {
     if (reset) shown = PAGE_SIZE;
@@ -390,10 +417,9 @@ async function renderLibrary() {
         words.every((w) => text.includes(w))
       ))
       .map(({ e }) => e);
-    document.getElementById('count').textContent =
-      filtered.length === 1 ? '1 ejercicio' : filtered.length + ' ejercicios';
+    document.getElementById('count').textContent = counterText();
     document.getElementById('list').innerHTML = filtered.length
-      ? filtered.slice(0, shown).map(exerciseHtml).join('')
+      ? filtered.slice(0, shown).map((e) => exerciseHtml(e, picking)).join('')
       : '<p class="muted">No hay ejercicios con esos filtros.</p>';
     document.getElementById('more').classList.toggle('hidden', filtered.length <= shown);
   }
@@ -402,10 +428,294 @@ async function renderLibrary() {
   groupSelect.addEventListener('change', () => apply(true));
   materialSelect.addEventListener('change', () => apply(true));
   document.getElementById('more').addEventListener('click', () => { shown += PAGE_SIZE; apply(false); });
+
+  if (picking) {
+    document.getElementById('list').addEventListener('click', (event) => {
+      const button = event.target.closest('.add-btn');
+      if (!button) return;
+      const ex = all.find((x) => x.id === button.dataset.id);
+      if (!ex) return;
+      opts.pick(ex);
+      added += 1;
+      button.textContent = 'Añadido ✓';
+      document.getElementById('count').textContent = counterText();
+    });
+  }
   apply(true);
 }
 
+// ---------- planes ----------
+
+const METHODS = ['Normal', '21', '3-3-7', 'Isométrico', 'Drop set', 'Superserie', 'Al fallo', 'Otro'];
+
+function defaultReps(ex) {
+  if (ex.record_type === 'tiempo') return '30 s';
+  if (ex.record_type === 'distancia') return '20 m';
+  return '10';
+}
+
+function newDraft() {
+  return { name: '', studentId: '', students: null, active: 0, days: [{ title: '', items: [] }] };
+}
+
+function itemHtml(item, i, last) {
+  return `
+    <div class="item" data-i="${i}">
+      <div class="item-head">
+        <strong>${esc(item.ex.name)}</strong>
+        <div class="item-tools">
+          <button type="button" class="icon" data-act="up" aria-label="Subir ejercicio" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button type="button" class="icon" data-act="down" aria-label="Bajar ejercicio" ${last ? 'disabled' : ''}>↓</button>
+          <button type="button" class="icon" data-act="del" aria-label="Quitar ejercicio">✕</button>
+        </div>
+      </div>
+      <label>Método
+        <select data-f="method">${METHODS.map((m) => `<option value="${esc(m)}" ${m === item.method ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+      </label>
+      <div class="grid3">
+        <label>Series<input type="text" inputmode="numeric" data-f="sets" value="${esc(item.sets)}"></label>
+        <label>Reps / objetivo<input type="text" data-f="reps" value="${esc(item.reps)}"></label>
+        <label>Pausa (s)<input type="text" inputmode="numeric" data-f="rest" value="${esc(item.rest)}"></label>
+      </div>
+      <label>Nota (opcional)<input type="text" data-f="note" value="${esc(item.note)}" placeholder="Ej.: baja en 3 segundos"></label>
+    </div>`;
+}
+
+async function renderPlanEditor() {
+  if (!draft) draft = newDraft();
+  if (!draft.students) {
+    const { data } = await db.from('profiles').select('id, name').eq('coach_id', me.id).order('name');
+    draft.students = data || [];
+  }
+  const day = draft.days[draft.active];
+
+  root.innerHTML = `
+    <div class="top">
+      <h1>Nuevo plan</h1>
+      <button type="button" class="secondary" id="cancel" style="min-height:44px;padding:0 16px;font-size:14px">Cancelar</button>
+    </div>
+    <div id="plan-msg" class="msg hidden"></div>
+    <div class="card">
+      <label>Nombre del plan
+        <input type="text" id="plan-name" value="${esc(draft.name)}" placeholder="Ej.: Hipertrofia 4 días">
+      </label>
+      <label>Alumno
+        <select id="plan-student">
+          <option value="">${draft.students.length ? 'Elige un alumno' : 'Aún no tienes alumnos'}</option>
+          ${draft.students.map((s) => `<option value="${esc(s.id)}" ${s.id === draft.studentId ? 'selected' : ''}>${esc(s.name || 'Sin nombre')}</option>`).join('')}
+        </select>
+      </label>
+    </div>
+    <div class="tabs days" role="group" aria-label="Días del plan">
+      ${draft.days.map((d, i) => `<button type="button" class="${i === draft.active ? 'on' : 'secondary'}" data-day="${i}">Día ${i + 1}</button>`).join('')}
+      <button type="button" class="secondary" id="add-day" aria-label="Añadir día">+</button>
+    </div>
+    <div class="card">
+      <label>Título del día
+        <input type="text" id="day-title" value="${esc(day.title)}" placeholder="Ej.: Pecho, hombro y tríceps">
+      </label>
+      <div id="items"></div>
+      <button type="button" class="secondary" id="add-ex">+ Añadir ejercicios</button>
+      ${draft.days.length > 1 ? '<button type="button" class="secondary" id="remove-day">Eliminar este día</button>' : ''}
+    </div>
+    <button type="button" class="primary" id="save-plan">Guardar plan</button>
+  `;
+
+  const itemsBox = document.getElementById('items');
+  function drawItems() {
+    const items = draft.days[draft.active].items;
+    itemsBox.innerHTML = items.length
+      ? items.map((it, i) => itemHtml(it, i, i === items.length - 1)).join('')
+      : '<p class="muted">Este día no tiene ejercicios todavía.</p>';
+  }
+  drawItems();
+
+  document.getElementById('cancel').addEventListener('click', () => {
+    if (!window.confirm('¿Descartar este plan?')) return;
+    draft = null;
+    start();
+  });
+  document.getElementById('plan-name').addEventListener('input', (e) => { draft.name = e.target.value; });
+  document.getElementById('plan-student').addEventListener('change', (e) => { draft.studentId = e.target.value; });
+  document.getElementById('day-title').addEventListener('input', (e) => { draft.days[draft.active].title = e.target.value; });
+
+  root.querySelectorAll('[data-day]').forEach((b) => {
+    b.addEventListener('click', () => { draft.active = Number(b.dataset.day); renderPlanEditor(); });
+  });
+  document.getElementById('add-day').addEventListener('click', () => {
+    draft.days.push({ title: '', items: [] });
+    draft.active = draft.days.length - 1;
+    renderPlanEditor();
+  });
+  const removeDay = document.getElementById('remove-day');
+  if (removeDay) {
+    removeDay.addEventListener('click', () => {
+      if (!window.confirm('¿Eliminar el Día ' + (draft.active + 1) + ' con todos sus ejercicios?')) return;
+      draft.days.splice(draft.active, 1);
+      draft.active = Math.max(0, draft.active - 1);
+      renderPlanEditor();
+    });
+  }
+
+  document.getElementById('add-ex').addEventListener('click', () => {
+    const target = draft.active;
+    renderLibrary({
+      pick: (ex) => {
+        draft.days[target].items.push({ ex, method: 'Normal', sets: '3', reps: defaultReps(ex), rest: '', note: '' });
+      },
+      onDone: () => renderPlanEditor(),
+    });
+  });
+
+  itemsBox.addEventListener('input', (event) => {
+    const card = event.target.closest('.item');
+    const field = event.target.dataset.f;
+    if (!card || !field) return;
+    draft.days[draft.active].items[Number(card.dataset.i)][field] = event.target.value;
+  });
+  itemsBox.addEventListener('change', (event) => {
+    const card = event.target.closest('.item');
+    const field = event.target.dataset.f;
+    if (!card || !field) return;
+    draft.days[draft.active].items[Number(card.dataset.i)][field] = event.target.value;
+  });
+  itemsBox.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-act]');
+    if (!button) return;
+    const items = draft.days[draft.active].items;
+    const i = Number(button.closest('.item').dataset.i);
+    if (button.dataset.act === 'del') items.splice(i, 1);
+    if (button.dataset.act === 'up' && i > 0) [items[i - 1], items[i]] = [items[i], items[i - 1]];
+    if (button.dataset.act === 'down' && i < items.length - 1) [items[i + 1], items[i]] = [items[i], items[i + 1]];
+    drawItems();
+  });
+
+  document.getElementById('save-plan').addEventListener('click', savePlan);
+}
+
+async function savePlan() {
+  const button = document.getElementById('save-plan');
+  const name = draft.name.trim();
+  if (!name) return showMessage('plan-msg', 'Ponle un nombre al plan.');
+  if (!draft.studentId) return showMessage('plan-msg', 'Elige a qué alumno va dirigido el plan.');
+  for (let i = 0; i < draft.days.length; i++) {
+    if (!draft.days[i].items.length) {
+      return showMessage('plan-msg', 'El Día ' + (i + 1) + ' no tiene ejercicios. Añade alguno o elimina el día.');
+    }
+  }
+
+  setBusy(button, true, 'Guardando…');
+  let planId = null;
+  try {
+    const { data: plan, error: planError } = await db
+      .from('plans')
+      .insert({ coach_id: me.id, student_id: draft.studentId, name })
+      .select('id')
+      .single();
+    if (planError) throw planError;
+    planId = plan.id;
+
+    const dayRows = draft.days.map((d, i) => ({ plan_id: planId, position: i + 1, title: d.title.trim() || 'Día ' + (i + 1) }));
+    const { data: savedDays, error: dayError } = await db.from('plan_days').insert(dayRows).select('id, position');
+    if (dayError) throw dayError;
+    const dayIds = new Map(savedDays.map((d) => [d.position, d.id]));
+
+    const exerciseRows = [];
+    draft.days.forEach((d, i) => {
+      d.items.forEach((it, j) => {
+        const rest = toInt(it.rest, null);
+        exerciseRows.push({
+          day_id: dayIds.get(i + 1),
+          exercise_id: it.ex.id,
+          position: j + 1,
+          method: it.method,
+          sets: toInt(it.sets, 3),
+          reps: String(it.reps || '').trim() || '10',
+          rest_seconds: rest,
+          note: String(it.note || '').trim() || null,
+        });
+      });
+    });
+    const { error: exError } = await db.from('plan_exercises').insert(exerciseRows);
+    if (exError) throw exError;
+
+    draft = null;
+    await renderPlans('Plan guardado.');
+  } catch (error) {
+    if (planId) await db.from('plans').delete().eq('id', planId); // no dejamos planes a medias
+    showMessage('plan-msg', friendlyError(error));
+    setBusy(button, false, 'Guardar plan');
+  }
+}
+
+function planLines(day) {
+  const items = [...(day.plan_exercises || [])].sort((a, b) => a.position - b.position);
+  return items.map((it) => {
+    const parts = [`${esc(it.exercises ? it.exercises.name : 'Ejercicio')} — ${esc(it.sets)} × ${esc(it.reps)}`];
+    if (it.method && it.method !== 'Normal') parts.push(esc(it.method));
+    if (it.rest_seconds) parts.push(esc(it.rest_seconds) + ' s');
+    return `<p>• ${parts.join(' · ')}${it.note ? `<br><span class="muted">${esc(it.note)}</span>` : ''}</p>`;
+  }).join('');
+}
+
+async function renderPlans(notice) {
+  root.innerHTML = `
+    <div class="top">
+      <h1>Mis planes</h1>
+      <button type="button" class="secondary" id="back" style="min-height:44px;padding:0 16px;font-size:14px">Volver</button>
+    </div>
+    <div id="plans-msg" class="msg hidden"></div>
+    <button type="button" class="primary" id="new-plan">Nuevo plan</button>
+    <div id="plans"><p class="muted">Cargando…</p></div>
+  `;
+  document.getElementById('back').addEventListener('click', start);
+  document.getElementById('new-plan').addEventListener('click', () => { draft = null; renderPlanEditor(); });
+  if (notice) showMessage('plans-msg', notice, 'ok');
+
+  const { data, error } = await db
+    .from('plans')
+    .select('id, name, created_at, student:profiles!plans_student_id_fkey(name), plan_days(id, position, title, plan_exercises(id, position, method, sets, reps, rest_seconds, note, exercises(name)))')
+    .order('created_at', { ascending: false });
+  const box = document.getElementById('plans');
+  if (error) {
+    box.innerHTML = '';
+    showMessage('plans-msg', 'No he podido cargar tus planes. ' + friendlyError(error));
+    return;
+  }
+  if (!data.length) {
+    box.innerHTML = '<p class="muted">Todavía no has creado ningún plan.</p>';
+    return;
+  }
+  box.innerHTML = data.map((p) => {
+    const days = [...(p.plan_days || [])].sort((a, b) => a.position - b.position);
+    return `
+      <details class="ex">
+        <summary><span class="ex-name">${esc(p.name)}</span><span class="pill">${esc(p.student ? p.student.name : 'Alumno')}</span></summary>
+        <div class="ex-body">
+          ${days.map((d) => `<div><strong>Día ${esc(d.position)} · ${esc(d.title)}</strong>${planLines(d)}</div>`).join('')}
+          <button type="button" class="secondary del-plan" data-id="${esc(p.id)}">Borrar plan</button>
+        </div>
+      </details>`;
+  }).join('');
+
+  box.addEventListener('click', async (event) => {
+    const button = event.target.closest('.del-plan');
+    if (!button) return;
+    if (!window.confirm('¿Borrar este plan? No se puede deshacer.')) return;
+    setBusy(button, true, 'Borrando…');
+    const { error: delError } = await db.from('plans').delete().eq('id', button.dataset.id);
+    if (delError) {
+      showMessage('plans-msg', friendlyError(delError));
+      setBusy(button, false, 'Borrar plan');
+      return;
+    }
+    await renderPlans('Plan borrado.');
+  });
+}
+
 async function logout() {
+  draft = null;
+  me = null;
   await db.auth.signOut();
   renderAuth('login');
 }

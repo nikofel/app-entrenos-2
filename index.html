@@ -230,6 +230,16 @@ body.has-bar main { padding-bottom: 120px; }
 .sheet-lines strong { color: var(--muted); font-weight: 500; }
 body.sheet-open { overflow: hidden; }
 .hidden { display: none !important; }
+
+/* Dibujos de movimiento */
+.moves { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 4px 0 6px; }
+.moves.single { grid-template-columns: 1fr; max-width: 260px; margin-inline: auto; }
+.mpanel { position: relative; background: radial-gradient(circle at 50% 40%, #232B38, #121820 80%); border: 1px solid rgba(255,255,255,.07); border-radius: 16px; overflow: hidden; }
+.mpanel .mv { display: block; width: 100%; height: auto; }
+.mpanel span { position: absolute; left: 8px; top: 8px; font-size: 11px; font-weight: 700; color: #C6F135; background: rgba(12,15,20,.72); padding: 3px 9px; border-radius: 999px; }
+.mcue { margin: 0 0 14px; font-size: 14px; line-height: 1.45; color: #D5DAE3; }
+.tdraw { position: absolute; right: 8px; top: 8px; font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: rgba(198,241,53,.92); color: #11160A; }
+button.how { align-self: flex-start; margin: 2px 0 6px; padding: 8px 14px; border-radius: 999px; border: 1px solid rgba(198,241,53,.45); background: rgba(198,241,53,.1); color: #C6F135; font-weight: 700; font-size: 13.5px; cursor: pointer; }
 </style>
 </head>
 <body>

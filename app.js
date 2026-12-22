@@ -435,14 +435,21 @@ function thumbSvg(ex) {
   const prim = all ? Object.keys(zones).flatMap((n) => zones[n]) : cfg.zones.flatMap(get);
   const sec = [];
   if (!all) (ex.other_muscles || []).forEach((n) => { if (!cfg.zones.includes(n)) sec.push(...get(n)); });
-  return `<svg class="tsvg" viewBox="${cx - sz / 2} ${cy - sz / 2} ${sz} ${sz}" aria-hidden="true"><use href="#silh" fill="#38414F"/><g clip-path="url(#tclip)"><g fill="${color}" fill-opacity=".38">${draw(sec)}</g><g fill="${color}" fill-opacity="${all ? 0.6 : 1}" stroke="#0C0F14" stroke-opacity=".45" stroke-width=".8">${draw(prim)}</g></g></svg>`;
+  return `<svg class="tsvg" viewBox="${cx - sz / 2} ${cy - sz / 2} ${sz} ${sz}" aria-hidden="true"><use href="#silh" fill="#38414F"/><g clip-path="url(#tclip)"><g fill="${color}" fill-opacity=".38">${draw(sec)}</g><g fill="${color}" fill-opacity="${all ? 0.6 : 1}" stroke="#0C0F14" stroke-opacity=".45" stroke-width=".8">${draw(prim)}</g>${detailLayer(cfg.back)}</g></svg>`;
+}
+
+function viewInfo(ex) {
+  const cfg = THUMB[ex.muscle_group] || THUMB['Cuerpo completo'];
+  if (cfg.zones === 'all') return { cls: '', label: 'Cuerpo entero' };
+  return cfg.back ? { cls: 'back', label: 'Vista trasera' } : { cls: 'front', label: 'Vista frontal' };
 }
 
 function cardHtml(ex, picking, count) {
+  const vi = viewInfo(ex);
   const mat = ex.material && ex.material.length ? ' · ' + ex.material[0] : '';
   return `
     <article class="xcard" data-id="${esc(ex.id)}" role="button" tabindex="0" aria-label="${esc(ex.name)}">
-      <div class="thumb">${thumbSvg(ex)}${ex.material && ex.material.length ? `<span class="tmat">${esc(ex.material[0])}</span>` : ''}${picking ? `<button type="button" class="xadd ${count ? 'added' : ''}" aria-label="Añadir ${esc(ex.name)}">${count ? '✓' + (count > 1 ? count : '') : '+'}</button>` : ''}</div>
+      <div class="thumb ${vi.cls}">${thumbSvg(ex)}<span class="tview">${vi.label}</span>${ex.material && ex.material.length ? `<span class="tmat">${esc(ex.material[0])}</span>` : ''}${picking ? `<button type="button" class="xadd ${count ? 'added' : ''}" aria-label="Añadir ${esc(ex.name)}">${count ? '✓' + (count > 1 ? count : '') : '+'}</button>` : ''}</div>
       <div class="xinfo"><strong>${esc(ex.name)}</strong><span>${esc(ex.muscle_group)}${esc(mat)}</span></div>
     </article>`;
 }
@@ -473,7 +480,7 @@ function openSheet(ex, picking, onAdd) {
   bg.innerHTML = `
     <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(ex.name)}">
       <button type="button" class="sheet-x" aria-label="Cerrar">✕</button>
-      <div class="sheet-thumb">${thumbSvg(ex)}</div>
+      <div class="sheet-thumb ${viewInfo(ex).cls}">${thumbSvg(ex)}<span class="tview">${viewInfo(ex).label}</span></div>
       <h2 class="sheet-title">${esc(ex.name)}</h2>
       <div class="tags">${tags}</div>
       <div class="sheet-lines">${lines.join('')}</div>
@@ -1268,6 +1275,17 @@ const FRONT = {
   'Cuádriceps': ['M98,236 C86,240 74,252 68,272 C64,290 62,314 66,334 C74,338 86,338 92,332 C97,312 99,290 99,262 Z', 'M62,242 C52,262 48,288 50,314 C51,324 56,330 62,334 C61,312 62,290 68,268 C68,256 66,246 62,242 Z'],
   'Gemelos y tobillo': [CALF_FRONT],
 };
+const FRONT_DETAIL = 'M99,80 C92,78 84,78 74,83 M99.5,166 L99.5,171';
+const BACK_DETAIL = 'M100,64 L100,204 M62,96 C72,92 82,100 85,114 C76,124 66,120 62,96';
+const FACE = 'M91,28 L96,28 M95,43 L100,44 M100,31 L100,37';
+const HAIR_FRONT = 'M100,6 C112,6 118,14 118,23 C112,17 106,15 100,16 Z';
+const HAIR_BACK = 'M100,6 C113,6 119,15 118,28 C118,33 117,36 115,39 C112,31 106,27 100,27 Z';
+function detailLayer(back) {
+  const detail = back ? BACK_DETAIL : FRONT_DETAIL;
+  return `<g fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.1" stroke-linecap="round" pointer-events="none">${mirrorP(detail)}</g>`
+    + `<g fill="#232A34" stroke="none" pointer-events="none">${mirrorP(back ? HAIR_BACK : HAIR_FRONT)}</g>`
+    + (back ? '' : `<g fill="none" stroke="#2A323E" stroke-width="1.4" stroke-linecap="round" pointer-events="none">${mirrorP(FACE)}</g>`);
+}
 const ARM_ZONES = ['Hombros', 'Bíceps', 'Tríceps', 'Antebrazo y agarre'];
 const FRONT_BASE = ['M98,62 L86,68 C66,72 48,80 42,90 C62,88 86,80 98,76 Z'];
 const BACK = {
@@ -1292,7 +1310,9 @@ function figureSvg(ranks, sex) {
       <g fill="${NO_DATA}" stroke="none">${shapes()}</g>
       <g clip-path="url(#fclip)">
         <g class="base" fill="${NO_DATA}">${mirrorAll(base)}</g>
+        ${zones === BACK ? '<g fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="1.1" stroke-linecap="round">' + mirrorAll([BACK_DETAIL]) + '</g>' : '<g fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="1.1" stroke-linecap="round">' + mirrorAll([FRONT_DETAIL]) + '</g>'}
         ${Object.keys(zones).map((g) => { const t = sex === 'mujer' && ARM_ZONES.includes(g) ? 'translate(15.9 0) scale(.72 1)' : ''; return `<g class="mz" data-g="${esc(g)}" fill="${color(g)}">${mirrorAll(zones[g], '', t)}${mirrorAll(zones[g], 'class="sh" fill="url(#fshine)"', t)}</g>`; }).join('')}
+        ${zones === BACK ? '<g fill="#232A34">' + mirrorAll([HAIR_BACK]) + '</g>' : '<g fill="#232A34">' + mirrorAll([HAIR_FRONT]) + '</g><g fill="none" stroke="#3A424F" stroke-width="1.4" stroke-linecap="round">' + mirrorAll([FACE]) + '</g>'}
       </g>
     </g>`;
   return `<svg class="figure" viewBox="0 0 420 462" role="img" aria-label="Figura del cuerpo coloreada por nivel">

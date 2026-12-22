@@ -81,7 +81,7 @@ function showNav(active) {
   const isCoach = me && me.role === 'coach';
   const items = isCoach
     ? [['home', 'Inicio', 'home'], ['plans', 'Planes', 'plans'], ['library', 'Biblioteca', 'book']]
-    : [['home', 'Entreno', 'dumbbell'], ['ranks', 'Rangos', 'rank'], ['library', 'Biblioteca', 'book'], ['profile', 'Perfil', 'user']];
+    : [['home', 'Entreno', 'dumbbell'], ['history', 'Historial', 'plans'], ['ranks', 'Rangos', 'rank'], ['library', 'Biblioteca', 'book'], ['profile', 'Perfil', 'user']];
   nav.innerHTML = '<div class="nav-in">' + items.map(([id, label, icon]) =>
     `<button type="button" data-nav="${id}" class="${id === active ? 'on' : ''}" ${id === active ? 'aria-current="page"' : ''}>${ICONS[icon]}<span>${label}</span></button>`
   ).join('') + '</div>';
@@ -94,6 +94,7 @@ function showNav(active) {
     if (b.dataset.nav === 'plans') renderPlans();
     if (b.dataset.nav === 'library') renderLibrary();
     if (b.dataset.nav === 'ranks') renderRanks();
+    if (b.dataset.nav === 'history') renderHistory();
     if (b.dataset.nav === 'profile') renderProfile();
   };
 }
@@ -393,9 +394,9 @@ const THUMB = {
   'Cuerpo completo': { back: false, all: true },
 };
 // Ejercicios de "Espalda" que trabajan sobre todo los dorsales; el resto cuenta como espalda alta.
-const DORSAL_IDS = new Set(['E030', 'E031', 'E032', 'E033', 'E034', 'E035', 'E042', 'E043', 'E049', 'E050', 'E051', 'E052', 'E053', 'E054', 'E061', 'E276', 'E277']);
+const DORSAL_IDS = new Set(['E030', 'E031', 'E032', 'E033', 'E034', 'E035', 'E042', 'E043', 'E049', 'E050', 'E051', 'E052', 'E053', 'E054', 'E061', 'E276', 'E277', 'E509', 'E510', 'E511', 'E512', 'E513', 'E518', 'E524', 'E526', 'E527', 'E528', 'E625', 'E626']);
 // Encogimientos y trabajo específico de trapecio.
-const TRAP_IDS = new Set(['E062', 'E063']);
+const TRAP_IDS = new Set(['E062', 'E063', 'E529', 'E530', 'E531']);
 function rankGroupsOf(ex) {
   const g = ex.muscle_group;
   if (g === 'Espalda') return [TRAP_IDS.has(ex.source_id) ? 'Trapecios' : DORSAL_IDS.has(ex.source_id) ? 'Dorsales' : 'Espalda alta'];
@@ -1186,7 +1187,8 @@ function recordInputs(type, i, prev) {
             <input type="text" inputmode="numeric" data-k="reps" placeholder="${ph(p.reps) || 'reps'}" aria-label="Repeticiones de la serie ${i}">`;
   }
   if (type === 'tiempo') return `<input type="text" inputmode="numeric" data-k="seconds" placeholder="${ph(p.seconds) || 'segundos'}" aria-label="Segundos de la serie ${i}">`;
-  if (type === 'distancia') return `<input type="text" inputmode="decimal" data-k="weight" placeholder="${ph(p.weight) || 'metros'}" aria-label="Metros de la serie ${i}">`;
+  if (type === 'distancia') return `<input type="text" inputmode="decimal" data-k="weight" placeholder="${ph(p.weight) || 'metros'}" aria-label="Metros de la serie ${i}">
+            <input type="text" inputmode="decimal" data-k="seconds" placeholder="${ph(p.seconds) || 'segundos'}" aria-label="Segundos de la serie ${i}">`;
   if (type === 'altura') return `<input type="text" inputmode="decimal" data-k="weight" placeholder="${ph(p.weight) || 'cm'}" aria-label="Altura de la serie ${i}">`;
   return `<input type="text" inputmode="numeric" data-k="reps" placeholder="${ph(p.reps) || 'reps'}" aria-label="Repeticiones de la serie ${i}">`;
 }
@@ -1194,9 +1196,218 @@ function recordInputs(type, i, prev) {
 function formatSet(type, s) {
   if (type === 'kg_reps') return (s.weight ?? '–') + ' kg × ' + (s.reps ?? '–');
   if (type === 'tiempo') return (s.seconds ?? '–') + ' s';
-  if (type === 'distancia') return (s.weight ?? '–') + ' m';
+  if (type === 'distancia') return (s.weight ?? '–') + ' m' + (s.seconds ? ' en ' + s.seconds + ' s' : '');
   if (type === 'altura') return (s.weight ?? '–') + ' cm';
   return String(s.reps ?? '–');
+}
+
+// ---------- récords e historial ----------
+async function fetchAllLogs(studentId) {
+  const { data, error } = await db
+    .from('set_logs')
+    .select('performed_on, set_number, weight, reps, seconds, plan_exercises(exercise_id, exercises(id, name, record_type))')
+    .eq('student_id', studentId)
+    .order('performed_on', { ascending: false });
+  if (error) throw error;
+  return (data || []).filter((l) => l.plan_exercises && l.plan_exercises.exercises);
+}
+const nz = (v) => v !== null && v !== undefined && Number(v) > 0;
+function bestMark(type, sets) {
+  let best = null, pick = (cond, better) => sets.forEach((x) => { if (cond(x) && (!best || better(x, best))) best = x; });
+  const fmtN = (n) => String(Math.round(n * 100) / 100).replace('.', ',');
+  if (type === 'kg_reps') {
+    pick((x) => nz(x.weight), (x, b) => x.weight > b.weight || (x.weight === b.weight && (x.reps || 0) > (b.reps || 0)));
+    return best && { text: fmtN(best.weight) + ' kg' + (best.reps ? ' × ' + best.reps : ''), date: best.performed_on };
+  }
+  if (type === 'tiempo') { pick((x) => nz(x.seconds), (x, b) => x.seconds > b.seconds); return best && { text: best.seconds + ' s', date: best.performed_on }; }
+  if (type === 'distancia') {
+    pick((x) => nz(x.weight), (x, b) => x.weight > b.weight);
+    const far = best; best = null;
+    pick((x) => nz(x.weight) && nz(x.seconds), (x, b) => x.weight / x.seconds > b.weight / b.seconds);
+    const fast = best;
+    if (!far) return null;
+    return { text: 'más lejos ' + fmtN(far.weight) + ' m' + (fast ? ' · más rápido ' + fmtN(fast.weight) + ' m en ' + fmtN(fast.seconds) + ' s' : ''), date: far.performed_on };
+  }
+  if (type === 'altura') { pick((x) => nz(x.weight), (x, b) => x.weight > b.weight); return best && { text: fmtN(best.weight) + ' cm', date: best.performed_on }; }
+  pick((x) => nz(x.reps), (x, b) => x.reps > b.reps);
+  return best && { text: best.reps + ' reps', date: best.performed_on };
+}
+function durText(sec) {
+  const m = Math.round(sec / 60);
+  if (m < 1) return sec + ' s';
+  return m >= 60 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min' : m + ' min';
+}
+function groupByExercise(all) {
+  const map = {};
+  all.forEach((l) => {
+    const ex = l.plan_exercises.exercises;
+    const g = map[ex.id] || (map[ex.id] = { id: ex.id, name: ex.name, type: ex.record_type, sets: [] });
+    g.sets.push(l);
+  });
+  return Object.values(map).map((g) => ({ ...g, best: bestMark(g.type, g.sets), last: g.sets.reduce((m, x) => (x.performed_on > m ? x.performed_on : m), ''), days: new Set(g.sets.map((x) => x.performed_on)).size }))
+    .sort((a, b) => b.last.localeCompare(a.last));
+}
+function setsByDay(sets, type) {
+  const d = {};
+  sets.forEach((x) => { (d[x.performed_on] = d[x.performed_on] || []).push(x); });
+  return Object.keys(d).sort().reverse().map((date) => ({ date, text: d[date].sort((a, b) => (a.set_number || 0) - (b.set_number || 0)).map((x) => formatSet(type, x)).join(' · ') }));
+}
+async function renderHistory() {
+  showNav('history');
+  root.innerHTML = `<div class="top"><h1>Historial</h1></div>
+    <div class="seg"><button type="button" class="on" data-v="ex">Por ejercicio</button><button type="button" data-v="day">Por fecha</button></div>
+    <input type="search" id="h-q" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio">
+    <div id="h-list" class="stack"><p class="muted">Cargando…</p></div>`;
+  let all;
+  try { all = await fetchAllLogs(me.id); } catch (error) {
+    document.getElementById('h-list').innerHTML = `<div class="msg error">No he podido cargar tu historial. ${esc(friendlyError(error))}</div>`; return;
+  }
+  const groups = groupByExercise(all);
+  let sessions = [];
+  try {
+    const sr = await db.from('workout_sessions').select('performed_on, duration_seconds, started_at, plan_days(position, title)').eq('student_id', me.id).order('started_at', { ascending: false });
+    if (!sr.error) sessions = sr.data || [];
+  } catch (e) { sessions = []; }
+  const sessByDay = {};
+  sessions.forEach((x) => { (sessByDay[x.performed_on] = sessByDay[x.performed_on] || []).push(x); });
+  let view = 'ex';
+  const draw = () => {
+    const q = document.getElementById('h-q').value.trim().toLowerCase();
+    const box = document.getElementById('h-list');
+    if (!all.length && !sessions.length) { box.innerHTML = '<div class="empty"><strong>Aún no hay entrenos</strong><p class="muted">Cuando guardes series, aquí verás tu mejor marca de cada ejercicio.</p></div>'; return; }
+    if (view === 'ex') {
+      const list = groups.filter((g) => !q || g.name.toLowerCase().includes(q));
+      box.innerHTML = list.map((g) => `
+        <details class="card hx"><summary>
+          <div><strong>${esc(g.name)}</strong><p class="muted">${g.days} ${g.days === 1 ? 'sesión' : 'sesiones'} · última ${esc(shortDate(g.last))}</p></div>
+          <div class="rec">${g.best ? '🏆 ' + esc(g.best.text) : '—'}</div></summary>
+          ${g.best ? `<p class="muted">Récord del ${esc(shortDate(g.best.date))}</p>` : ''}
+          <ul class="hx-list">${setsByDay(g.sets, g.type).map((d) => `<li><span class="muted">${esc(shortDate(d.date))}</span> ${esc(d.text)}</li>`).join('')}</ul>
+        </details>`).join('') || '<p class="muted">Sin resultados.</p>';
+    } else {
+      const days = {};
+      all.forEach((l) => { (days[l.performed_on] = days[l.performed_on] || []).push(l); });
+      Object.keys(sessByDay).forEach((d) => { if (!days[d]) days[d] = []; });
+      box.innerHTML = Object.keys(days).sort().reverse().filter((d) => !q || days[d].some((l) => l.plan_exercises.exercises.name.toLowerCase().includes(q))).map((d) => {
+        const by = groupByExercise(days[d]);
+        const ss = sessByDay[d] || [];
+        const dur = ss.length ? '<p class="dur">⏱ ' + ss.map((x) => esc(durText(x.duration_seconds)) + (x.plan_days ? ' · Día ' + esc(x.plan_days.position) + ' ' + esc(x.plan_days.title) : '')).join('<br>⏱ ') + '</p>' : '';
+        return `<div class="card"><strong>${esc(shortDate(d))}</strong> <span class="muted">· ${by.length} ${by.length === 1 ? 'ejercicio' : 'ejercicios'}</span>${dur}
+          <ul class="hx-list">${by.map((g) => `<li><strong>${esc(g.name)}</strong><br><span class="muted">${esc(setsByDay(g.sets, g.type)[0].text)}</span></li>`).join('')}</ul></div>`;
+      }).join('') || '<p class="muted">Sin resultados.</p>';
+    }
+  };
+  document.getElementById('h-q').addEventListener('input', draw);
+  root.querySelector('.seg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-v]'); if (!b) return;
+    view = b.dataset.v; root.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b)); draw();
+  });
+  draw();
+}
+
+// ---------- cronómetro del entreno y descanso entre series ----------
+let clockTimer = null;
+let restState = null;
+function fmtClock(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), r = sec % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(r).padStart(2, '0');
+}
+function stopWorkoutClocks() {
+  if (clockTimer) clearInterval(clockTimer);
+  clockTimer = null; restState = null;
+}
+function beep() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AC();
+    [0, 0.25, 0.5].forEach((t) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = 880; o.connect(g); g.connect(ctx.destination);
+      g.gain.setValueAtTime(0.2, ctx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.18);
+      o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.2);
+    });
+  } catch (e) { /* sin sonido */ }
+  try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* nada */ }
+}
+function setupWorkoutClocks(dayId) {
+  stopWorkoutClocks();
+  const key = 'wstart_' + dayId + '_' + localDate();
+  let t0 = null;
+  try { t0 = Number(sessionStorage.getItem(key)) || null; } catch (e) { /* nada */ }
+  const top = root.querySelector('.top');
+  const bar = document.createElement('div');
+  bar.className = 'wclock';
+  top.insertAdjacentElement('afterend', bar);
+  const rest = document.createElement('div');
+  rest.id = 'restbar'; rest.className = 'restbar hidden';
+  rest.innerHTML = '<div class="rb-main"><span class="rb-label" id="rb-label">Descanso</span><strong id="rb-time">0:00</strong></div>' +
+    '<div class="rb-btns"><button type="button" data-d="-15">−15 s</button><button type="button" data-d="15">+15 s</button><button type="button" id="rb-skip" class="skip">Saltar</button></div>';
+  root.appendChild(rest);
+  function hideRest() { restState = null; rest.classList.add('hidden'); }
+  function paint(finishedText) {
+    root.classList.toggle('w-started', !!t0);
+    if (!t0) {
+      bar.className = 'wclock idle';
+      bar.innerHTML = (finishedText ? '<p class="muted">' + finishedText + '</p>' : '') +
+        '<button type="button" id="wc-start" class="primary">▶ Empezar entreno</button>';
+    } else {
+      bar.className = 'wclock';
+      bar.innerHTML = '<span>⏱ Llevas <strong id="wc-time">0:00</strong></span><button type="button" id="wc-end" class="ghost">Terminar</button>';
+    }
+  }
+  const tick = () => {
+    if (!document.body.contains(bar)) { stopWorkoutClocks(); return; }
+    const el = document.getElementById('wc-time');
+    if (el && t0) el.textContent = fmtClock((Date.now() - t0) / 1000);
+    if (restState) {
+      const left = (restState.end - Date.now()) / 1000;
+      const rt = document.getElementById('rb-time');
+      if (left <= 0) {
+        rt.textContent = '¡Ya!'; rest.classList.add('done');
+        if (!restState.fired) { restState.fired = true; beep(); }
+        if (left < -8) hideRest();
+      } else { rt.textContent = fmtClock(Math.ceil(left)); rest.classList.remove('done'); }
+    }
+  };
+  paint();
+  clockTimer = setInterval(tick, 250);
+  tick();
+  bar.addEventListener('click', (e) => {
+    if (e.target.closest('#wc-start')) {
+      t0 = Date.now(); try { sessionStorage.setItem(key, String(t0)); } catch (err) { /* nada */ }
+      paint(); tick();
+    } else if (e.target.closest('#wc-end')) {
+      const secs = Math.round((Date.now() - t0) / 1000);
+      const total = fmtClock(secs);
+      const startedAt = new Date(t0).toISOString();
+      t0 = null; try { sessionStorage.removeItem(key); } catch (err) { /* nada */ }
+      hideRest(); paint('Entreno terminado: ' + total + ' · guardando…');
+      db.from('workout_sessions').insert({ student_id: me.id, plan_day_id: dayId, performed_on: localDate(), started_at: startedAt, duration_seconds: secs })
+        .then((res) => {
+          const p = bar.querySelector('p.muted');
+          if (p) p.textContent = res.error ? 'Entreno terminado: ' + total + ' (no he podido guardar la duración: ' + friendlyError(res.error) + ')' : 'Entreno terminado: ' + total + ' ✓ guardado en tu historial';
+        }); root.querySelectorAll('.setrow.ticked').forEach((r) => r.classList.remove('ticked'));
+    }
+  });
+  rest.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || !restState) return;
+    if (b.id === 'rb-skip') { hideRest(); return; }
+    const d = Number(b.dataset.d);
+    restState.end += d * 1000; restState.fired = false; restState.total = Math.max(5, restState.total + d);
+    try { localStorage.setItem('rest_' + restState.id, String(restState.total)); } catch (err) { /* nada */ }
+    rest.classList.remove('done'); tick();
+  });
+}
+function startRest(it, name, setNo) {
+  const rest = document.getElementById('restbar');
+  if (!rest) return;
+  let secs = Number(it.rest_seconds) || 90;
+  try { const mine = Number(localStorage.getItem('rest_' + it.id)); if (mine) secs = mine; } catch (e) { /* nada */ }
+  restState = { id: it.id, total: secs, end: Date.now() + secs * 1000, fired: false };
+  document.getElementById('rb-label').textContent = 'Descanso · ' + name + ' (serie ' + setNo + ')';
+  rest.classList.remove('hidden', 'done');
 }
 
 async function renderWorkout(dayId) {
@@ -1209,7 +1420,8 @@ async function renderWorkout(dayId) {
     <div class="progress-wrap"><div class="progress"><div id="bar"></div></div><p class="muted" id="prog"></p></div>
     <div id="w-msg" class="msg hidden"></div>
     <div id="w-list" class="stack"><p class="muted">Cargando…</p></div>`;
-  document.getElementById('back').addEventListener('click', start);
+  document.getElementById('back').addEventListener('click', () => { stopWorkoutClocks(); start(); });
+  setupWorkoutClocks(dayId);
 
   const { data: day, error } = await db
     .from('plan_days')
@@ -1254,8 +1466,11 @@ async function renderWorkout(dayId) {
     }
   });
 
+  let recBy = {};
+  try { const gs = groupByExercise(await fetchAllLogs(me.id)); gs.forEach((g) => { recBy[g.id] = g.best; }); } catch (e) { recBy = {}; }
   document.getElementById('w-list').innerHTML = items.map((it) => {
     const type = it.exercises.record_type;
+    const rec = recBy[it.exercises.id];
     const prev = previous[it.id];
     const prevSets = prev ? [...prev.sets].sort((a, b) => a.set_number - b.set_number) : [];
     const mine = todayLogs[it.id] || [];
@@ -1267,7 +1482,8 @@ async function renderWorkout(dayId) {
     for (let n = 1; n <= it.sets; n++) {
       const done = mine.find((m) => m.set_number === n) || {};
       const pv = prevSets.find((m) => m.set_number === n);
-      rows += `<div class="setrow ${type === 'kg_reps' ? '' : 'one'}" data-n="${n}"><span class="muted">Serie ${n}</span>${recordInputs(type, n, pv)}</div>`;
+      const nIn = (type === 'kg_reps' || type === 'distancia') ? 2 : 1;
+      rows += `<div class="setrow" style="--n:${nIn}" data-n="${n}"><span class="muted">Serie ${n}</span>${recordInputs(type, n, pv)}<button type="button" class="setok" aria-label="Serie ${n} hecha: empezar descanso">✓</button></div>`;
       void done;
     }
     return `
@@ -1278,6 +1494,7 @@ async function renderWorkout(dayId) {
         ${it.note ? `<p>${esc(it.note)}</p>` : ''}
         ${notesFor[it.id] ? `<p class="coach-note"><strong>Tu entrenador:</strong> ${esc(notesFor[it.id].body)}</p>` : ''}
         ${it.exercises.warning ? `<p class="ex-warn">${esc(it.exercises.warning)}</p>` : ''}
+        ${rec ? `<p class="rec-line">🏆 Tu récord: <strong>${esc(rec.text)}</strong> <span class="muted">(${esc(shortDate(rec.date))})</span></p>` : ''}
         <p class="muted">${prev ? 'Última vez (' + esc(shortDate(prev.date)) + '): ' + esc(prevSets.map((s) => formatSet(type, s)).join(' · ')) : 'Primera vez con este ejercicio.'}</p>
         ${rows}
         <button type="button" class="primary save-ex">Guardar ejercicio</button>
@@ -1306,6 +1523,14 @@ async function renderWorkout(dayId) {
   });
 
   document.getElementById('w-list').addEventListener('click', async (event) => {
+    const ok = event.target.closest('.setok');
+    if (ok) {
+      const card = ok.closest('.w-ex');
+      const it = items.find((x) => x.id === card.dataset.id);
+      ok.closest('.setrow').classList.add('ticked');
+      startRest(it, card.querySelector('strong').textContent, ok.closest('.setrow').dataset.n);
+      return;
+    }
     const how = event.target.closest('.how');
     if (how) {
       const found = items.find((x) => x.id === how.dataset.ex);
@@ -1324,7 +1549,7 @@ async function renderWorkout(dayId) {
         if (inp.value.trim() === '') return;
         const v = numOrNull(inp.value);
         if (v === null) return;
-        rec[inp.dataset.k] = inp.dataset.k === 'weight' ? v : Math.round(v);
+        rec[inp.dataset.k] = (inp.dataset.k === 'weight' || (inp.dataset.k === 'seconds' && card.dataset.type === 'distancia')) ? v : Math.round(v);
         any = true;
       });
       if (any) rows.push(rec);
@@ -1726,10 +1951,19 @@ async function renderResults(studentId, studentName) {
     <div id="r-msg" class="msg hidden"></div>
     <section><h2 class="sec">Rangos</h2><div id="r-ranks" class="stack"><p class="muted">Cargando…</p></div></section>
     <section><h2 class="sec">Evolución</h2><div id="r-prog"><p class="muted">Cargando…</p></div></section>
+    <section><h2 class="sec">Entrenos y duración</h2><div id="r-sess"><p class="muted">Cargando…</p></div></section>
     <h2 class="sec" style="margin:0">Resultados por ejercicio</h2>
     <div id="r-list"><p class="muted">Cargando…</p></div>`;
   document.getElementById('back').addEventListener('click', start);
   fillProgress(document.getElementById('r-prog'), studentId);
+  (async () => {
+    const box = document.getElementById('r-sess');
+    const sr = await db.from('workout_sessions').select('performed_on, duration_seconds, plan_days(position, title)').eq('student_id', studentId).order('started_at', { ascending: false }).limit(15);
+    if (sr.error || !(sr.data || []).length) { box.innerHTML = '<p class="muted">Todavía no hay entrenos con tiempo guardado.</p>'; return; }
+    const avg = sr.data.reduce((a, x) => a + x.duration_seconds, 0) / sr.data.length;
+    box.innerHTML = '<div class="card"><p class="muted">Media de los últimos ' + sr.data.length + ': <strong>' + esc(durText(avg)) + '</strong></p><ul class="hx-list">' +
+      sr.data.map((x) => '<li><span class="muted">' + esc(shortDate(x.performed_on)) + '</span> ' + esc(durText(x.duration_seconds)) + (x.plan_days ? ' · Día ' + esc(x.plan_days.position) + ' ' + esc(x.plan_days.title) : '') + '</li>').join('') + '</ul></div>';
+  })();
 
   (async () => {
     const box = document.getElementById('r-ranks');

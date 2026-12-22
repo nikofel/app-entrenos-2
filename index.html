@@ -265,6 +265,42 @@ button.how { align-self: flex-start; margin: 2px 0 6px; padding: 8px 14px; borde
 .pg-tr { font-size: 12.5px; font-weight: 700; color: var(--muted); min-width: 56px; text-align: right; }
 .pg-tr.up { color: #6BE675; }
 .pg-tr.down { color: #FF7A7A; }
+
+/* cronómetro y descanso */
+.w-ex .setrow { grid-template-columns: 64px repeat(var(--n, 1), minmax(0, 1fr)); }
+.w-started .w-ex .setrow { grid-template-columns: 64px repeat(var(--n, 1), minmax(0, 1fr)) 44px; }
+.setok { height: 40px; width: 44px; padding: 0; border-radius: 12px; border: 1px solid #2c3340; background: #1b2029; color: #9AA1AD; font-size: 18px; font-weight: 700; }
+.setrow.ticked .setok { background: #C6F135; color: #11140a; border-color: #C6F135; }
+.wclock { display: flex; justify-content: space-between; align-items: center; margin: 0 0 12px; padding: 8px 12px; border-radius: 12px; background: #1b2029; font-size: 14px; }
+.wclock strong { font-family: 'Space Grotesk', Inter, sans-serif; font-size: 18px; color: #C6F135; margin-left: 4px; }
+.wclock .ghost { background: transparent; border: 1px solid #2c3340; color: #9AA1AD; padding: 4px 10px; border-radius: 10px; font-size: 12px; }
+.restbar { position: fixed; left: 10px; right: 10px; bottom: 12px; z-index: 50; background: #232a36; border: 1px solid #C6F135; border-radius: 16px; padding: 10px 12px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.restbar.hidden { display: none; }
+.restbar.done { background: #C6F135; color: #11140a; }
+.restbar .rb-main { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.restbar .rb-label { font-size: 12px; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.restbar .rb-main strong { font-family: 'Space Grotesk', Inter, sans-serif; font-size: 28px; }
+.restbar .rb-btns { display: flex; gap: 8px; margin-top: 6px; }
+.restbar .rb-btns button { flex: 1; height: 38px; padding: 0; border-radius: 10px; border: 1px solid #3a4352; background: #1b2029; color: inherit; font-weight: 600; }
+.restbar .rb-btns .skip { background: #C6F135; color: #11140a; border-color: #C6F135; }
+#w-list { padding-bottom: 130px; }
+
+/* empezar entreno + historial */
+.wclock.idle { display: block; background: transparent; padding: 0; }
+.wclock.idle .primary { width: 100%; }
+.setok { display: none; }
+.w-started .setok { display: block; }
+.rec-line { margin: 4px 0; font-size: 14px; }
+.rec-line strong { color: #C6F135; }
+.seg { display: flex; gap: 6px; margin-bottom: 10px; }
+.seg button { flex: 1; height: 38px; border-radius: 12px; border: 1px solid #2c3340; background: #1b2029; color: #9AA1AD; font-weight: 600; }
+.seg button.on { background: #C6F135; color: #11140a; border-color: #C6F135; }
+#h-q { width: 100%; margin-bottom: 10px; }
+.hx summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer; list-style: none; }
+.hx summary::-webkit-details-marker { display: none; }
+.hx .rec { font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; color: #C6F135; text-align: right; font-size: 15px; }
+.hx-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+.dur { margin: 6px 0 0; font-size: 14px; color: #C6F135; }
 </style>
 </head>
 <body>

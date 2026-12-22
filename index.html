@@ -4,7 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0F1115">
-<title>App de entrenos</title>
+<title>Entrenos</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Entrenos">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root {
@@ -240,6 +247,10 @@ body.sheet-open { overflow: hidden; }
 .mcue { margin: 0 0 14px; font-size: 14px; line-height: 1.45; color: #D5DAE3; }
 .tdraw { position: absolute; right: 8px; top: 8px; font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: rgba(198,241,53,.92); color: #11160A; }
 button.how { align-self: flex-start; margin: 2px 0 6px; padding: 8px 14px; border-radius: 999px; border: 1px solid rgba(198,241,53,.45); background: rgba(198,241,53,.1); color: #C6F135; font-weight: 700; font-size: 13.5px; cursor: pointer; }
+
+.copy-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 16px; }
+.copy-row { display: flex !important; flex-direction: row !important; justify-content: flex-start; text-align: left; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: var(--field); border: 1px solid var(--field-line); font-weight: 600; cursor: pointer; }
+.copy-row input { flex: none; width: 22px !important; height: 22px; min-height: 0; padding: 0; accent-color: #C6F135; }
 </style>
 </head>
 <body>

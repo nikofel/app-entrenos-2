@@ -980,6 +980,65 @@ function planLines(day) {
   }).join('');
 }
 
+async function copyPlanTo(plan, studentId) {
+  let planId = null;
+  try {
+    const { data: np, error: e1 } = await db.from('plans').insert({ coach_id: me.id, student_id: studentId, name: plan.name }).select('id').single();
+    if (e1) throw e1;
+    planId = np.id;
+    const days = [...(plan.plan_days || [])].sort((a, b) => a.position - b.position);
+    const { data: saved, error: e2 } = await db.from('plan_days')
+      .insert(days.map((d) => ({ plan_id: planId, position: d.position, title: d.title }))).select('id, position');
+    if (e2) throw e2;
+    const ids = new Map(saved.map((d) => [d.position, d.id]));
+    const rows = [];
+    days.forEach((d) => [...(d.plan_exercises || [])].sort((a, b) => a.position - b.position).forEach((it) => rows.push({
+      day_id: ids.get(d.position), exercise_id: it.exercise_id, position: it.position, method: it.method,
+      sets: it.sets, reps: it.reps, rest_seconds: it.rest_seconds, note: it.note,
+    })));
+    const { error: e3 } = await db.from('plan_exercises').insert(rows);
+    if (e3) throw e3;
+    return null;
+  } catch (error) {
+    if (planId) await db.from('plans').delete().eq('id', planId);
+    return error;
+  }
+}
+
+async function openCopySheet(plan) {
+  closeSheet();
+  const bg = document.createElement('div');
+  bg.id = 'sheet';
+  bg.className = 'sheet-bg';
+  bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><button type="button" class="sheet-x" aria-label="Cerrar">✕</button>
+    <h2 class="sheet-title">Copiar «${esc(plan.name)}»</h2>
+    <p class="muted">Elige a quién quieres darle una copia. Después puedes cambiar lo que quieras en cada una.</p>
+    <div id="copy-msg" class="msg hidden"></div>
+    <div class="copy-list" id="copy-list"><p class="muted">Cargando alumnos…</p></div>
+    <button type="button" class="primary big" id="copy-go" disabled>Copiar</button></div>`;
+  document.body.appendChild(bg);
+  document.body.classList.add('sheet-open');
+  bg.addEventListener('click', (e) => { if (e.target === bg || e.target.closest('.sheet-x')) closeSheet(); });
+  const { data: studs } = await db.from('profiles').select('id, name').eq('coach_id', me.id).order('name');
+  const list = (studs || []).filter((s) => s.id !== plan.student_id);
+  const box = bg.querySelector('#copy-list');
+  const go = bg.querySelector('#copy-go');
+  if (!list.length) { box.innerHTML = '<p class="muted">No tienes más alumnos vinculados todavía.</p>'; return; }
+  box.innerHTML = list.map((s) => `<label class="copy-row"><input type="checkbox" value="${esc(s.id)}">${esc(s.name || 'Alumno')}</label>`).join('');
+  const refresh = () => { go.disabled = !box.querySelector('input:checked'); };
+  box.addEventListener('change', refresh);
+  go.addEventListener('click', async () => {
+    const chosen = [...box.querySelectorAll('input:checked')].map((i) => i.value);
+    setBusy(go, true, 'Copiando…');
+    for (const id of chosen) {
+      const err = await copyPlanTo(plan, id);
+      if (err) { showMessage('copy-msg', 'No he podido copiarlo. ' + friendlyError(err)); setBusy(go, false, 'Copiar'); return; }
+    }
+    closeSheet();
+    await renderPlans('Plan copiado a ' + chosen.length + (chosen.length === 1 ? ' alumno.' : ' alumnos.'));
+  });
+}
+
 async function renderPlans(notice) {
   showNav('plans');
   root.innerHTML = `
@@ -995,7 +1054,7 @@ async function renderPlans(notice) {
 
   const { data, error } = await db
     .from('plans')
-    .select('id, name, created_at, student:profiles!plans_student_id_fkey(name), plan_days(id, position, title, plan_exercises(id, position, method, sets, reps, rest_seconds, note, exercises(name)))')
+    .select('id, name, student_id, created_at, student:profiles!plans_student_id_fkey(name), plan_days(id, position, title, plan_exercises(id, position, exercise_id, method, sets, reps, rest_seconds, note, exercises(name)))')
     .order('created_at', { ascending: false });
   const box = document.getElementById('plans');
   if (error) {
@@ -1014,12 +1073,15 @@ async function renderPlans(notice) {
         <summary><span class="ex-name">${esc(p.name)}</span><span class="pill">${esc(p.student ? p.student.name : 'Alumno')}</span></summary>
         <div class="ex-body">
           ${days.map((d) => `<div><strong>Día ${esc(d.position)} · ${esc(d.title)}</strong>${planLines(d)}</div>`).join('')}
+          <button type="button" class="primary copy-plan" data-id="${esc(p.id)}">Copiar a otros alumnos</button>
           <button type="button" class="secondary del-plan" data-id="${esc(p.id)}">Borrar plan</button>
         </div>
       </details>`;
   }).join('');
 
   box.addEventListener('click', async (event) => {
+    const copyBtn = event.target.closest('.copy-plan');
+    if (copyBtn) return openCopySheet(data.find((x) => x.id === copyBtn.dataset.id));
     const button = event.target.closest('.del-plan');
     if (!button) return;
     if (!window.confirm('¿Borrar este plan? No se puede deshacer.')) return;

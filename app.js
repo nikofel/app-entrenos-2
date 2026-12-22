@@ -67,12 +67,16 @@ const ICONS = {
 };
 
 function hideNav() {
+  closeSheet();
+  document.body.classList.remove('has-bar');
   const nav = document.getElementById('nav');
   nav.classList.add('hidden');
   document.body.classList.remove('has-nav');
 }
 
 function showNav(active) {
+  closeSheet();
+  document.body.classList.remove('has-bar');
   const nav = document.getElementById('nav');
   const isCoach = me && me.role === 'coach';
   const items = isCoach
@@ -96,13 +100,19 @@ function showNav(active) {
 
 // ---------- pantalla de acceso ----------
 
+function greeting() {
+  const h = new Date().getHours();
+  return h < 6 ? 'Buenas noches' : h < 13 ? 'Buenos días' : h < 21 ? 'Buenas tardes' : 'Buenas noches';
+}
+
 function renderAuth(mode) {
   hideNav();
   const registering = mode === 'register';
   root.innerHTML = `
-    <div>
+    <div class="auth-hero">
+      <div class="logo">${ICONS.dumbbell}</div>
       <h1>App de entrenos</h1>
-      <p class="muted" style="margin-top:6px">Entrena, registra y mejora.</p>
+      <p class="muted">Tu plan, tus marcas y tu progreso, siempre contigo.</p>
     </div>
     <div class="tabs" role="group" aria-label="Modo de acceso">
       <button type="button" class="${registering ? 'secondary' : 'on'}" data-mode="login">Entrar</button>
@@ -234,8 +244,8 @@ async function renderHome(user) {
     <header class="hello">
       <div class="avatar big" aria-hidden="true">${esc(initials(profile.name))}</div>
       <div>
-        <p class="muted">${isCoach ? 'Entrenador' : 'Alumno'}</p>
-        <h1>Hola, ${esc((profile.name || 'bienvenido').split(' ')[0])}</h1>
+        <p class="muted">${greeting()} 👋</p>
+        <h1>${esc((profile.name || 'bienvenido').split(' ')[0])}</h1>
       </div>
     </header>
     <div id="home-msg" class="msg hidden"></div>
@@ -374,26 +384,106 @@ async function loadLibrary() {
   return data;
 }
 
-function exerciseHtml(ex, picking) {
+// Vista previa de cada ejercicio: figura del cuerpo con el músculo principal (y los secundarios) iluminados.
+const EXTRA_ZONES = {
+  Aductores: ['M99,240 C92,256 90,282 88,304 L99,300 Z'],
+  Cadera: ['M62,214 C70,208 90,206 99,214 L99,238 C84,234 70,230 62,226 Z'],
+};
+const THUMB = {
+  'Pecho': { back: false, zones: ['Pecho'], crop: [100, 125, 230] },
+  'Espalda': { back: true, zones: ['Espalda'], crop: [100, 125, 250] },
+  'Hombros': { back: false, zones: ['Hombros'], crop: [100, 110, 250] },
+  'Bíceps': { back: false, zones: ['Bíceps'], crop: [100, 160, 260] },
+  'Tríceps': { back: true, zones: ['Tríceps'], crop: [100, 160, 260] },
+  'Antebrazo y agarre': { back: false, zones: ['Antebrazo y agarre'], crop: [100, 200, 270] },
+  'Core': { back: false, zones: ['Core'], crop: [100, 175, 230] },
+  'Cuádriceps': { back: false, zones: ['Cuádriceps'], crop: [100, 290, 260] },
+  'Isquiosurales': { back: true, zones: ['Isquiosurales'], crop: [100, 290, 260] },
+  'Glúteos': { back: true, zones: ['Glúteos'], crop: [100, 240, 240] },
+  'Aductores': { back: false, zones: ['Aductores'], crop: [100, 275, 240] },
+  'Cadera': { back: false, zones: ['Cadera'], crop: [100, 235, 240] },
+  'Gemelos y tobillo': { back: true, zones: ['Gemelos y tobillo'], crop: [100, 370, 260] },
+  'Piernas (general)': { back: false, zones: ['Cuádriceps', 'Gemelos y tobillo'], crop: [100, 320, 300] },
+  'Movilidad y control': { back: false, zones: 'all', crop: [100, 231, 470], tone: '#2DD4A7' },
+  'Cuerpo completo': { back: false, zones: 'all', crop: [100, 231, 470] },
+};
+
+function mirrorP(d, attrs, t) {
+  return `<path d="${d}" ${t ? 'transform="' + t + '"' : ''} ${attrs || ''}/><path d="${d}" transform="translate(200 0) scale(-1 1) ${t || ''}" ${attrs || ''}/>`;
+}
+function silhouetteInner(F) {
+  return [HEAD, NECK, F.torso, F.arm, F.leg].map((d) => mirrorP(d)).join('') + mirrorP(HAND, '', F.hand) + mirrorP(FOOT, '', F.foot);
+}
+function ensureThumbDefs() {
+  if (document.getElementById('thumb-defs')) return;
+  const el = document.createElement('div');
+  el.id = 'thumb-defs';
+  el.setAttribute('aria-hidden', 'true');
+  el.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
+  el.innerHTML = `<svg width="0" height="0"><defs><g id="silh">${silhouetteInner(FIG_M)}</g><clipPath id="tclip">${silhouetteInner(FIG_M)}</clipPath></defs></svg>`;
+  document.body.appendChild(el);
+}
+
+function thumbSvg(ex) {
+  const cfg = THUMB[ex.muscle_group] || THUMB['Cuerpo completo'];
+  const zones = cfg.back ? BACK : FRONT;
+  const get = (name) => zones[name] || (cfg.back ? [] : EXTRA_ZONES[name] || []);
+  const color = cfg.tone || '#C6F135';
+  const [cx, cy, sz] = cfg.crop;
+  const draw = (list, attrs) => list.map((d) => mirrorP(d, attrs)).join('');
+  const all = cfg.zones === 'all';
+  const prim = all ? Object.keys(zones).flatMap((n) => zones[n]) : cfg.zones.flatMap(get);
+  const sec = [];
+  if (!all) (ex.other_muscles || []).forEach((n) => { if (!cfg.zones.includes(n)) sec.push(...get(n)); });
+  return `<svg class="tsvg" viewBox="${cx - sz / 2} ${cy - sz / 2} ${sz} ${sz}" aria-hidden="true"><use href="#silh" fill="#38414F"/><g clip-path="url(#tclip)"><g fill="${color}" fill-opacity=".38">${draw(sec)}</g><g fill="${color}" fill-opacity="${all ? 0.6 : 1}" stroke="#0C0F14" stroke-opacity=".45" stroke-width=".8">${draw(prim)}</g></g></svg>`;
+}
+
+function cardHtml(ex, picking, count) {
+  const mat = ex.material && ex.material.length ? ' · ' + ex.material[0] : '';
+  return `
+    <article class="xcard" data-id="${esc(ex.id)}" role="button" tabindex="0" aria-label="${esc(ex.name)}">
+      <div class="thumb">${thumbSvg(ex)}${ex.material && ex.material.length ? `<span class="tmat">${esc(ex.material[0])}</span>` : ''}${picking ? `<button type="button" class="xadd ${count ? 'added' : ''}" aria-label="Añadir ${esc(ex.name)}">${count ? '✓' + (count > 1 ? count : '') : '+'}</button>` : ''}</div>
+      <div class="xinfo"><strong>${esc(ex.name)}</strong><span>${esc(ex.muscle_group)}${esc(mat)}</span></div>
+    </article>`;
+}
+
+function closeSheet() {
+  const old = document.getElementById('sheet');
+  if (old) old.remove();
+  document.body.classList.remove('sheet-open');
+}
+
+function openSheet(ex, picking, onAdd) {
+  closeSheet();
   const record = RECORD_LABELS[ex.record_type] || ex.record_type;
   const redundant = ex.record_type === 'kg_reps' && ex.alt_record_type === 'reps';
-  const alt = ex.alt_record_type && !redundant
-    ? ' o ' + (RECORD_LABELS[ex.alt_record_type] || ex.alt_record_type).toLowerCase()
-    : '';
+  const alt = ex.alt_record_type && !redundant ? ' o ' + (RECORD_LABELS[ex.alt_record_type] || ex.alt_record_type).toLowerCase() : '';
+  const tags = [`<span class="tag main">${esc(ex.muscle_group)}</span>`]
+    .concat((ex.material || []).map((m) => `<span class="tag">${esc(m)}</span>`)).join('');
   const lines = [];
   lines.push(`<p><strong>Se registra:</strong> ${esc(record)}${esc(alt)}${ex.per_side ? ' · por cada lado' : ''}${ex.extra_load ? ' · con carga extra' : ''}</p>`);
-  if (ex.material && ex.material.length) lines.push(`<p><strong>Material:</strong> ${esc(ex.material.join(', '))}</p>`);
   if (ex.other_muscles && ex.other_muscles.length) lines.push(`<p><strong>También trabaja:</strong> ${esc(ex.other_muscles.join(', '))}</p>`);
   if (ex.quality && ex.quality.length) lines.push(`<p><strong>Cualidad:</strong> ${esc(ex.quality.join(', '))}</p>`);
   if (ex.variant) lines.push(`<p><strong>Variante:</strong> ${esc(ex.variant)}</p>`);
   if (ex.tip) lines.push(`<p><strong>Clave técnica:</strong> ${esc(ex.tip)}</p>`);
   if (ex.warning) lines.push(`<p class="ex-warn">${esc(ex.warning)}</p>`);
-  if (picking) lines.push(`<button type="button" class="primary add-btn" data-id="${esc(ex.id)}">Añadir al día</button>`);
-  return `
-    <details class="ex">
-      <summary><span class="ex-name">${esc(ex.name)}</span><span class="pill">${esc(ex.muscle_group)}</span></summary>
-      <div class="ex-body">${lines.join('')}</div>
-    </details>`;
+  const bg = document.createElement('div');
+  bg.id = 'sheet';
+  bg.className = 'sheet-bg';
+  bg.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(ex.name)}">
+      <button type="button" class="sheet-x" aria-label="Cerrar">✕</button>
+      <div class="sheet-thumb">${thumbSvg(ex)}</div>
+      <h2 class="sheet-title">${esc(ex.name)}</h2>
+      <div class="tags">${tags}</div>
+      <div class="sheet-lines">${lines.join('')}</div>
+      ${picking ? '<button type="button" class="primary big" id="sheet-add">Añadir al día</button>' : ''}
+    </div>`;
+  document.body.appendChild(bg);
+  document.body.classList.add('sheet-open');
+  bg.addEventListener('click', (e) => { if (e.target === bg || e.target.closest('.sheet-x')) closeSheet(); });
+  const add = bg.querySelector('#sheet-add');
+  if (add) add.addEventListener('click', () => { onAdd(); add.textContent = 'Añadido ✓'; setTimeout(closeSheet, 450); });
 }
 
 // options.pick(ex): modo selección para el plan. options.onDone(): volver al plan.
@@ -401,29 +491,25 @@ async function renderLibrary(options) {
   const opts = options || {};
   const picking = typeof opts.pick === 'function';
   if (picking) hideNav(); else showNav('library');
+  document.body.classList.toggle('has-bar', picking);
+  ensureThumbDefs();
   root.innerHTML = `
-    <div class="top">
-      <h1>${picking ? 'Añadir ejercicios' : 'Biblioteca'}</h1>
-      ${picking ? '<button type="button" class="primary" id="back" style="min-height:44px;padding:0 20px;font-size:15px">Listo</button>' : ''}
-    </div>
-    <div class="card">
-      <label>Buscar
-        <input type="search" id="q" placeholder="Ej.: press banca, plancha…" autocomplete="off">
-      </label>
-      <div class="filters">
-        <label>Músculo
-          <select id="f-group"><option value="">Todos</option></select>
-        </label>
-        <label>Material
-          <select id="f-material"><option value="">Todo</option></select>
-        </label>
+    <div class="top"><h1>${picking ? 'Añadir ejercicios' : 'Biblioteca'}</h1></div>
+    <div class="lib-head">
+      <input type="search" id="q" placeholder="Busca un ejercicio…" autocomplete="off" aria-label="Buscar ejercicio">
+      <div class="chips" id="chips" role="group" aria-label="Filtrar por músculo"></div>
+      <div class="lib-row">
+        <select id="f-material" aria-label="Material"><option value="">Todo el material</option></select>
+        <p class="muted" id="count" aria-live="polite">Cargando…</p>
       </div>
-      <p class="muted" id="count" aria-live="polite">Cargando…</p>
     </div>
-    <div id="list"></div>
+    <div class="xgrid" id="list"></div>
     <button type="button" class="secondary hidden" id="more">Mostrar más</button>
+    ${picking ? '<div class="pickbar"><button type="button" class="primary big" id="back">Listo</button></div>' : ''}
   `;
-  if (picking) document.getElementById('back').addEventListener('click', opts.onDone);
+  if (picking) {
+    document.getElementById('back').addEventListener('click', () => { document.body.classList.remove('has-bar'); closeSheet(); opts.onDone(); });
+  }
 
   let all;
   try {
@@ -433,27 +519,37 @@ async function renderLibrary(options) {
     return;
   }
 
-  const groupSelect = document.getElementById('f-group');
   const materialSelect = document.getElementById('f-material');
   const groups = [...new Set(all.map((e) => e.muscle_group))].sort((a, b) => a.localeCompare(b, 'es'));
   const materials = [...new Set(all.flatMap((e) => e.material || []))].sort((a, b) => a.localeCompare(b, 'es'));
-  groupSelect.innerHTML += groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
   materialSelect.innerHTML += materials.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
 
+  let group = '';
+  const chips = document.getElementById('chips');
+  function drawChips() {
+    chips.innerHTML = ['', ...groups].map((g) => `<button type="button" class="chip ${g === group ? 'on' : ''}" data-g="${esc(g)}">${g ? esc(g) : 'Todos'}</button>`).join('');
+  }
+  drawChips();
+
   const searchable = all.map((e) => ({ e, text: plain(e.name + ' ' + (e.other_muscles || []).join(' ')) }));
+  const byId = new Map(all.map((e) => [e.id, e]));
+  const counts = {};
   let shown = PAGE_SIZE;
   let filtered = [];
   let added = 0;
 
   function counterText() {
     const base = filtered.length === 1 ? '1 ejercicio' : filtered.length + ' ejercicios';
-    return picking && added ? base + ' · añadidos a este día: ' + added : base;
+    return base;
+  }
+  function updateBar() {
+    const btn = document.getElementById('back');
+    if (btn) btn.textContent = added ? 'Listo · ' + added + (added === 1 ? ' añadido' : ' añadidos') : 'Listo';
   }
 
   function apply(reset) {
     if (reset) shown = PAGE_SIZE;
     const words = plain(document.getElementById('q').value).split(/\s+/).filter(Boolean);
-    const group = groupSelect.value;
     const material = materialSelect.value;
     filtered = searchable
       .filter(({ e, text }) => (
@@ -464,28 +560,42 @@ async function renderLibrary(options) {
       .map(({ e }) => e);
     document.getElementById('count').textContent = counterText();
     document.getElementById('list').innerHTML = filtered.length
-      ? filtered.slice(0, shown).map((e) => exerciseHtml(e, picking)).join('')
-      : '<p class="muted">No hay ejercicios con esos filtros.</p>';
+      ? filtered.slice(0, shown).map((e) => cardHtml(e, picking, counts[e.id])).join('')
+      : '<p class="muted" style="grid-column:1/-1">No hay ejercicios con esos filtros.</p>';
     document.getElementById('more').classList.toggle('hidden', filtered.length <= shown);
   }
 
+  function doAdd(ex, button) {
+    opts.pick(ex);
+    added += 1;
+    counts[ex.id] = (counts[ex.id] || 0) + 1;
+    if (button) { button.classList.add('added'); button.textContent = '✓' + (counts[ex.id] > 1 ? counts[ex.id] : ''); }
+    updateBar();
+  }
+
   document.getElementById('q').addEventListener('input', () => apply(true));
-  groupSelect.addEventListener('change', () => apply(true));
   materialSelect.addEventListener('change', () => apply(true));
+  chips.addEventListener('click', (event) => {
+    const b = event.target.closest('.chip');
+    if (!b) return;
+    group = b.dataset.g;
+    drawChips();
+    apply(true);
+  });
   document.getElementById('more').addEventListener('click', () => { shown += PAGE_SIZE; apply(false); });
 
-  if (picking) {
-    document.getElementById('list').addEventListener('click', (event) => {
-      const button = event.target.closest('.add-btn');
-      if (!button) return;
-      const ex = all.find((x) => x.id === button.dataset.id);
-      if (!ex) return;
-      opts.pick(ex);
-      added += 1;
-      button.textContent = 'Añadido ✓';
-      document.getElementById('count').textContent = counterText();
-    });
-  }
+  const list = document.getElementById('list');
+  const activate = (event) => {
+    const card = event.target.closest('.xcard');
+    if (!card) return;
+    const ex = byId.get(card.dataset.id);
+    if (!ex) return;
+    const addBtn = event.target.closest('.xadd');
+    if (addBtn) { doAdd(ex, addBtn); return; }
+    openSheet(ex, picking, () => { doAdd(ex, card.querySelector('.xadd')); });
+  };
+  list.addEventListener('click', activate);
+  list.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.target.closest('.xadd')) activate(event); });
   apply(true);
 }
 

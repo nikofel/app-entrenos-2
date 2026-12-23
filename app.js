@@ -701,11 +701,18 @@ const MOVES = {
 
 const MOVE_BY_ID = {};
 Object.keys(MOVES).forEach((k) => MOVES[k].ids.forEach((id) => { MOVE_BY_ID[id] = MOVES[k]; }));
+const MOVE_KEY_BY_ID = {};
+Object.keys(MOVES).forEach((k) => MOVES[k].ids.forEach((id) => { MOVE_KEY_BY_ID[id] = k; }));
 const moveOf = (ex) => (ex && MOVE_BY_ID[ex.source_id || ex.id]) || null;
 
 function moveHtml(ex) {
   const m = moveOf(ex);
   if (!m) return '';
+  // Dibujos nuevos (muñeco articulado, archivo dibujos.js). Si no hay dibujo nuevo, se usa el antiguo.
+  const art = window.DIBUJOS && window.DIBUJOS[MOVE_KEY_BY_ID[ex.source_id || ex.id]];
+  if (art) {
+    return `<div class="artbox"><div class="artstage${art.single ? ' single' : ''}"><div class="fr fa">${art.a}</div>${art.single ? '' : `<div class="fr fb">${art.b}</div>`}</div><p class="artview">Vista ${esc(art.v)}${art.single ? ' · posición' : ' · inicio y final'}</p></div><p class="mcue">${esc(m.cue)}</p>`;
+  }
   const panel = (p, label) => `<div class="mpanel">${moveFigure(p)}<span>${label}</span></div>`;
   return `<div class="moves${m.single ? ' single' : ''}">${panel(m.a, m.single ? 'Posición' : '1 · Inicio')}${m.single ? '' : panel(m.b, '2 · Final')}</div><p class="mcue">${esc(m.cue)}</p>`;
 }

@@ -395,7 +395,7 @@ input:focus, select:focus { box-shadow: 0 0 0 3px rgba(200,255,61,.2); }
 
 /* Modo social */
 .code-card { align-items: center; text-align: center; }
-.code { font-family: 'Space Grotesk', monospace; font-size: 40px; font-weight: 700; letter-spacing: .28em; padding-left: .28em; color: var(--accent); text-shadow: 0 0 24px rgba(200,255,61,.35); }
+.code-card .code { font-family: 'Space Grotesk', monospace; font-size: 40px; font-weight: 700; letter-spacing: .28em; padding-left: .28em; color: var(--accent); text-shadow: 0 0 24px rgba(200,255,61,.35); }
 .code-btns { display: flex; gap: 10px; }
 .code-btns .secondary { padding: 0 22px; }
 .req-btns { display: flex; gap: 6px; }
@@ -417,6 +417,17 @@ input:focus, select:focus { box-shadow: 0 0 0 3px rgba(200,255,61,.2); }
 .vs-cell.none { color: var(--muted); }
 .vs-row.mk .vs-cell strong { font-size: 13px; }
 #vs-q, #mk-q { width: 100%; margin-top: 4px; }
+
+/* Panel Hoy (entrenador) */
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.tile { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 14px 10px; text-align: center; display: flex; flex-direction: column; gap: 4px; }
+.tile b { font-family: 'Space Grotesk', sans-serif; font-size: 28px; line-height: 1; }
+.tile b small { font-size: 15px; color: var(--muted); font-weight: 600; }
+.tile span { font-size: 11px; color: var(--muted); font-weight: 600; }
+.tile.warn { border-color: rgba(255,138,61,.45); background: linear-gradient(180deg, rgba(255,138,61,.12), var(--card)); }
+.tile.warn b { color: #FFAA66; }
+.tile.good { border-color: rgba(200,255,61,.4); background: linear-gradient(180deg, rgba(200,255,61,.1), var(--card)); }
+.tile.good b { color: var(--accent); }
 </style>
 </head>
 <body>

@@ -293,6 +293,42 @@ async function renderHome(user) {
   else renderStudent(profile);
 }
 
+
+// ---------- panel "Hoy" del entrenador ----------
+async function loadCoachOverview() {
+  const box = document.getElementById('today-panel');
+  if (!box) return;
+  const { data, error } = await db.rpc('coach_overview', { p_today: localDate() });
+  if (!document.getElementById('today-panel')) return;
+  if (error) { box.innerHTML = `<p class="muted">El panel «Hoy» aún no está activado.${esc(tplSqlHint)}</p>`; return; }
+  const rows = data || [];
+  if (!rows.length) { box.innerHTML = ''; return; }
+  const today = localDate();
+  const info = rows.map((r) => {
+    const dates = r.dates || [];
+    const last = dates.reduce((m, x) => (x > m ? x : m), '');
+    return { ...r, st: computeStreak(dates, today), last, since: last ? dayNum(today) - dayNum(last) : null };
+  });
+  const doneToday = info.filter((i) => i.since === 0);
+  const stale = info.filter((i) => i.since === null || i.since >= 4).sort((x, y) => (y.since === null ? 9999 : y.since) - (x.since === null ? 9999 : x.since));
+  const risk = info.filter((i) => i.st.current > 0 && !i.st.trainedToday && i.st.daysLeft <= 1);
+  const prs = info.flatMap((i) => (i.prs || []).map((p) => ({ ...p, id: i.id, name: i.name, avatar_url: i.avatar_url })));
+  const row = (i, sub) => `<div class="list-row student-row" data-id="${esc(i.id)}" data-name="${esc(i.name || 'Sin nombre')}" role="button" tabindex="0">${avatarHtml(i.name, i.avatar_url)}<div class="grow"><strong>${esc(i.name || 'Sin nombre')}</strong><span class="muted">${sub}</span></div><span class="chev">${ICONS.chevron}</span></div>`;
+  const sinceText = (i) => (i.since === null ? 'Aún no ha registrado ningún entreno' : `Lleva ${i.since} días sin entrenar · último ${esc(shortDate(i.last))}`);
+  box.innerHTML = `
+    <div class="tiles">
+      <div class="tile"><b>${doneToday.length}<small>/${info.length}</small></b><span>Entrenaron hoy</span></div>
+      <div class="tile ${stale.length ? 'warn' : ''}"><b>${stale.length}</b><span>Parados 4+ días</span></div>
+      <div class="tile ${prs.length ? 'good' : ''}"><b>${prs.length}</b><span>Récords semana</span></div>
+    </div>
+    ${stale.length ? `<section><h2 class="sec">Atención: llevan días sin entrenar</h2><div class="list">${stale.map((i) => row(i, sinceText(i))).join('')}</div></section>` : ''}
+    ${risk.length ? `<section><h2 class="sec">Racha en riesgo</h2><div class="list">${risk.map((i) => row(i, `Racha de ${i.st.current} días · hoy es su último día para mantenerla`)).join('')}</div></section>` : ''}
+    ${prs.length ? `<section><h2 class="sec">Récords de la última semana</h2><div class="list">${prs.slice(0, 8).map((p) => row(p, `🏆 ${esc(p.exercise)}: ${esc(fmtNum(p.before))} → <strong>${esc(fmtNum(p.now))} kg</strong>`)).join('')}</div></section>` : ''}`;
+  const open = (el) => { const r = el && el.closest('.student-row'); if (r) renderResults(r.dataset.id, r.dataset.name); };
+  box.onclick = (e) => open(e.target);
+  box.onkeydown = (e) => { if (e.key === 'Enter') open(e.target); };
+}
+
 async function renderCoach(profile) {
   const body = document.getElementById('body');
   body.innerHTML = `
@@ -300,6 +336,7 @@ async function renderCoach(profile) {
       <div class="stat"><b id="st-students">–</b><span>Alumnos</span></div>
       <div class="stat"><b id="st-plans">–</b><span>Planes</span></div>
     </div>
+    <div id="today-panel" class="stack"></div>
     <button type="button" class="primary big" id="new-plan">${ICONS.plus}Nuevo plan</button>
     <section>
       <h2 class="sec">Mis alumnos</h2>
@@ -314,6 +351,7 @@ async function renderCoach(profile) {
   `;
 
   document.getElementById('new-plan').addEventListener('click', () => { draft = null; renderPlanEditor(); });
+  loadCoachOverview();
 
   document.getElementById('copy').addEventListener('click', async (event) => {
     try {
@@ -898,6 +936,7 @@ async function renderPlanEditor() {
       ${draft.days.length > 1 ? '<button type="button" class="secondary" id="remove-day">Eliminar este día</button>' : ''}
     </div>
     <button type="button" class="primary" id="save-plan">Guardar plan</button>
+    <button type="button" class="secondary" id="save-tpl">Guardar como plantilla (sin alumno)</button>
   `;
 
   const itemsBox = document.getElementById('items');
@@ -971,6 +1010,21 @@ async function renderPlanEditor() {
   });
 
   document.getElementById('save-plan').addEventListener('click', savePlan);
+  document.getElementById('save-tpl').addEventListener('click', async (event) => {
+    const name = draft.name.trim();
+    if (!name) return showMessage('plan-msg', 'Ponle un nombre a la plantilla.');
+    if (draft.days.some((d) => !d.items.length)) return showMessage('plan-msg', 'Algún día no tiene ejercicios. Añade alguno o elimina el día.');
+    const btn = event.currentTarget;
+    setBusy(btn, true, 'Guardando…');
+    const data = { days: draft.days.map((d, i) => ({ title: d.title.trim() || 'Día ' + (i + 1), items: d.items.map((it) => ({
+      exercise_id: it.ex.id, name: it.ex.name, method: it.method, sets: toInt(it.sets, 3), reps: String(it.reps || '').trim() || '10', rest_seconds: toInt(it.rest, null), note: String(it.note || '').trim() || null,
+    })) })) };
+    const err = await saveTemplate(name, data);
+    setBusy(btn, false, 'Guardar como plantilla (sin alumno)');
+    if (err) return showMessage('plan-msg', friendlyError(err) + tplSqlHint);
+    draft = null;
+    await renderPlans('Plantilla «' + name + '» guardada ✓');
+  });
 }
 
 async function savePlan() {
@@ -1063,17 +1117,17 @@ async function copyPlanTo(plan, studentId) {
   }
 }
 
-async function openCopySheet(plan) {
+async function openCopySheet(plan, opts = {}) {
   closeSheet();
   const bg = document.createElement('div');
   bg.id = 'sheet';
   bg.className = 'sheet-bg';
   bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><button type="button" class="sheet-x" aria-label="Cerrar">✕</button>
-    <h2 class="sheet-title">Copiar «${esc(plan.name)}»</h2>
+    <h2 class="sheet-title">${esc(opts.heading || 'Copiar')} «${esc(plan.name)}»</h2>
     <p class="muted">Elige a quién quieres darle una copia. Después puedes cambiar lo que quieras en cada una.</p>
     <div id="copy-msg" class="msg hidden"></div>
     <div class="copy-list" id="copy-list"><p class="muted">Cargando alumnos…</p></div>
-    <button type="button" class="primary big" id="copy-go" disabled>Copiar</button></div>`;
+    <button type="button" class="primary big" id="copy-go" disabled>${esc(opts.btn || 'Copiar')}</button></div>`;
   document.body.appendChild(bg);
   document.body.classList.add('sheet-open');
   bg.addEventListener('click', (e) => { if (e.target === bg || e.target.closest('.sheet-x')) closeSheet(); });
@@ -1087,14 +1141,83 @@ async function openCopySheet(plan) {
   box.addEventListener('change', refresh);
   go.addEventListener('click', async () => {
     const chosen = [...box.querySelectorAll('input:checked')].map((i) => i.value);
-    setBusy(go, true, 'Copiando…');
+    setBusy(go, true, 'Guardando…');
     for (const id of chosen) {
       const err = await copyPlanTo(plan, id);
-      if (err) { showMessage('copy-msg', 'No he podido copiarlo. ' + friendlyError(err)); setBusy(go, false, 'Copiar'); return; }
+      if (err) { showMessage('copy-msg', 'No he podido copiarlo. ' + friendlyError(err)); setBusy(go, false, opts.btn || 'Copiar'); return; }
     }
     closeSheet();
-    await renderPlans('Plan copiado a ' + chosen.length + (chosen.length === 1 ? ' alumno.' : ' alumnos.'));
+    await renderPlans('Plan asignado a ' + chosen.length + (chosen.length === 1 ? ' alumno.' : ' alumnos.'));
   });
+}
+
+
+// ---------- plantillas de plan ----------
+const tplSqlHint = ' (¿has ejecutado el archivo plantillas-y-panel.sql en Supabase?)';
+function planToTemplateData(plan) {
+  const days = [...(plan.plan_days || [])].sort((x, y) => x.position - y.position);
+  return { days: days.map((d) => ({ title: d.title, items: [...(d.plan_exercises || [])].sort((x, y) => x.position - y.position).map((it) => ({
+    exercise_id: it.exercise_id, name: it.exercises ? it.exercises.name : '', method: it.method, sets: it.sets, reps: it.reps, rest_seconds: it.rest_seconds, note: it.note,
+  })) })) };
+}
+function templateToPlan(t) {
+  const days = (t.data && t.data.days) || [];
+  return { name: t.name, plan_days: days.map((d, i) => ({ position: i + 1, title: d.title, plan_exercises: (d.items || []).map((it, j) => ({
+    position: j + 1, exercise_id: it.exercise_id, method: it.method, sets: it.sets, reps: it.reps, rest_seconds: it.rest_seconds, note: it.note,
+  })) })) };
+}
+async function saveTemplate(name, data) {
+  const { error } = await db.from('plan_templates').insert({ coach_id: me.id, name, data });
+  return error;
+}
+async function templateToDraft(t) {
+  const days = (t.data && t.data.days) || [];
+  const ids = [...new Set(days.flatMap((d) => (d.items || []).map((it) => it.exercise_id)))];
+  const { data: exs, error } = ids.length ? await db.from('exercises').select('*').in('id', ids) : { data: [], error: null };
+  if (error) throw error;
+  const by = new Map((exs || []).map((e) => [e.id, e]));
+  const d = newDraft();
+  d.name = t.name;
+  d.days = days.map((day) => ({ title: day.title || '', items: (day.items || []).filter((it) => by.has(it.exercise_id)).map((it) => ({
+    ex: by.get(it.exercise_id), method: it.method || 'Normal', sets: String(it.sets ?? 3), reps: String(it.reps ?? '10'), rest: it.rest_seconds ? String(it.rest_seconds) : '', note: it.note || '',
+  })) }));
+  if (!d.days.length) d.days = [{ title: '', items: [] }];
+  return d;
+}
+async function loadTemplates() {
+  const box = document.getElementById('tpls');
+  if (!box) return;
+  const { data, error } = await db.from('plan_templates').select('id, name, data, created_at').eq('coach_id', me.id).order('created_at', { ascending: false });
+  if (!document.getElementById('tpls')) return;
+  if (error) { box.innerHTML = `<p class="muted">Las plantillas aún no están activadas.${esc(tplSqlHint)}</p>`; return; }
+  if (!data.length) { box.innerHTML = '<p class="muted">Aún no tienes plantillas. Abre un plan y pulsa «Guardar como plantilla», o créala desde el editor.</p>'; return; }
+  box.innerHTML = data.map((t) => {
+    const days = (t.data && t.data.days) || [];
+    const n = days.reduce((s, d) => s + (d.items || []).length, 0);
+    return `<details class="ex"><summary><span class="ex-name">${esc(t.name)}</span><span class="pill">${days.length} ${days.length === 1 ? 'día' : 'días'} · ${n} ej.</span></summary>
+      <div class="ex-body">
+        ${days.map((d, i) => `<div><strong>Día ${i + 1} · ${esc(d.title || '')}</strong>${(d.items || []).map((it) => `<p>• ${esc(it.name)} — ${esc(it.sets)} × ${esc(it.reps)}${it.method && it.method !== 'Normal' ? ' · ' + esc(it.method) : ''}</p>`).join('')}</div>`).join('')}
+        <button type="button" class="primary" data-tpl="assign" data-id="${esc(t.id)}">Asignar a alumnos</button>
+        <button type="button" class="secondary" data-tpl="edit" data-id="${esc(t.id)}">Editar antes de asignar</button>
+        <button type="button" class="secondary" data-tpl="del" data-id="${esc(t.id)}">Borrar plantilla</button>
+      </div></details>`;
+  }).join('');
+  box.onclick = async (event) => {
+    const b = event.target.closest('[data-tpl]');
+    if (!b) return;
+    const t = data.find((x) => x.id === b.dataset.id);
+    if (!t) return;
+    if (b.dataset.tpl === 'assign') return openCopySheet(templateToPlan(t), { heading: 'Asignar', btn: 'Asignar' });
+    if (b.dataset.tpl === 'edit') {
+      setBusy(b, true, 'Abriendo…');
+      try { draft = await templateToDraft(t); renderPlanEditor(); } catch (e) { setBusy(b, false, 'Editar antes de asignar'); showMessage('plans-msg', friendlyError(e)); }
+      return;
+    }
+    if (!window.confirm('¿Borrar esta plantilla? Los planes ya asignados no se tocan.')) return;
+    const { error: delError } = await db.from('plan_templates').delete().eq('id', t.id);
+    if (delError) return showMessage('plans-msg', friendlyError(delError));
+    loadTemplates();
+  };
 }
 
 async function renderPlans(notice) {
@@ -1105,8 +1228,11 @@ async function renderPlans(notice) {
     </div>
     <div id="plans-msg" class="msg hidden"></div>
     <button type="button" class="primary big" id="new-plan">${ICONS.plus}Nuevo plan</button>
+    <section><h2 class="sec">Plantillas</h2><div id="tpls"><p class="muted">Cargando…</p></div></section>
+    <h2 class="sec" style="margin:0">Planes de alumnos</h2>
     <div id="plans"><p class="muted">Cargando…</p></div>
   `;
+  loadTemplates();
   document.getElementById('new-plan').addEventListener('click', () => { draft = null; renderPlanEditor(); });
   if (notice) showMessage('plans-msg', notice, 'ok');
 
@@ -1132,6 +1258,7 @@ async function renderPlans(notice) {
         <div class="ex-body">
           ${days.map((d) => `<div><strong>Día ${esc(d.position)} · ${esc(d.title)}</strong>${planLines(d)}</div>`).join('')}
           <button type="button" class="primary copy-plan" data-id="${esc(p.id)}">Copiar a otros alumnos</button>
+          <button type="button" class="secondary tpl-plan" data-id="${esc(p.id)}">Guardar como plantilla</button>
           <button type="button" class="secondary del-plan" data-id="${esc(p.id)}">Borrar plan</button>
         </div>
       </details>`;
@@ -1140,6 +1267,16 @@ async function renderPlans(notice) {
   box.addEventListener('click', async (event) => {
     const copyBtn = event.target.closest('.copy-plan');
     if (copyBtn) return openCopySheet(data.find((x) => x.id === copyBtn.dataset.id));
+    const tplBtn = event.target.closest('.tpl-plan');
+    if (tplBtn) {
+      const p = data.find((x) => x.id === tplBtn.dataset.id);
+      setBusy(tplBtn, true, 'Guardando…');
+      const err = await saveTemplate(p.name, planToTemplateData(p));
+      setBusy(tplBtn, false, 'Guardar como plantilla');
+      if (err) return showMessage('plans-msg', friendlyError(err) + tplSqlHint);
+      showMessage('plans-msg', 'Plantilla «' + p.name + '» guardada ✓', 'ok');
+      return loadTemplates();
+    }
     const button = event.target.closest('.del-plan');
     if (!button) return;
     if (!window.confirm('¿Borrar este plan? No se puede deshacer.')) return;

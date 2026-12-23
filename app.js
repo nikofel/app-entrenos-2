@@ -710,6 +710,10 @@ function moveHtml(ex) {
   if (!m) return '';
   // Dibujos nuevos (muñeco articulado, archivo dibujos.js). Si no hay dibujo nuevo, se usa el antiguo.
   const art = window.DIBUJOS && window.DIBUJOS[MOVE_KEY_BY_ID[ex.source_id || ex.id]];
+  if (art && art.svg) {
+    // Muñeco articulado animado: un solo dibujo cuyas articulaciones se mueven del inicio al final.
+    return `<div class="artbox"><div class="artstage${art.single ? ' single' : ''}"><div class="fr">${art.svg}</div></div><p class="artview">Vista ${esc(art.v)}${art.single ? ' · posición' : ' · movimiento'}</p></div><p class="mcue">${esc(m.cue)}</p>`;
+  }
   if (art) {
     return `<div class="artbox"><div class="artstage${art.single ? ' single' : ''}"><div class="fr fa">${art.a}</div>${art.single ? '' : `<div class="fr fb">${art.b}</div>`}</div><p class="artview">Vista ${esc(art.v)}${art.single ? ' · posición' : ' · inicio y final'}</p></div><p class="mcue">${esc(m.cue)}</p>`;
   }

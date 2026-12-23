@@ -428,6 +428,14 @@ input:focus, select:focus { box-shadow: 0 0 0 3px rgba(200,255,61,.2); }
 .tile.warn b { color: #FFAA66; }
 .tile.good { border-color: rgba(200,255,61,.4); background: linear-gradient(180deg, rgba(200,255,61,.1), var(--card)); }
 .tile.good b { color: var(--accent); }
+
+/* Calendario semanal */
+.wd-pick { display: flex; flex-direction: column; gap: 8px; }
+.wd-chips { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.wd-chip { min-height: 42px; border-radius: 14px; background: var(--field); border: 1px solid var(--field-line); color: var(--muted); font-size: 14px; font-weight: 700; }
+.wd-chip.on { background: linear-gradient(135deg, #D9FF63, #8EE04A); color: #0A0D12; border-color: transparent; }
+.rest-note { font-size: 14px; color: var(--accent-2); font-weight: 600; }
+.hero:has(.rest-note) .eyebrow { color: var(--accent-2); }
 </style>
 </head>
 <body>

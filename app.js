@@ -869,8 +869,21 @@ function defaultReps(ex) {
   return '10';
 }
 
+
+// ---------- calendario semanal ----------
+const WD_SHORT = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+const WD_LONG = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+const todayWd = () => ((new Date().getDay() + 6) % 7) + 1; // 1 = lunes ... 7 = domingo
+const wdText = (arr) => (arr || []).slice().sort((x, y) => x - y).map((n) => WD_SHORT[n - 1]).join(' · ');
+// Pide los planes con el calendario; si la columna aún no existe, cae a la consulta sin ella.
+async function queryPlansWithFallback(build) {
+  let r = await build(true);
+  if (r.error) r = await build(false);
+  return r;
+}
+
 function newDraft() {
-  return { name: '', studentId: '', students: null, active: 0, days: [{ title: '', items: [] }] };
+  return { name: '', studentId: '', students: null, active: 0, days: [{ title: '', items: [], weekdays: [] }] };
 }
 
 function itemHtml(item, i, last) {
@@ -931,6 +944,9 @@ async function renderPlanEditor() {
       <label>Título del día
         <input type="text" id="day-title" value="${esc(day.title)}" placeholder="Ej.: Pecho, hombro y tríceps">
       </label>
+      <div class="wd-pick"><span class="muted">Días de la semana (opcional)</span>
+        <div class="wd-chips" id="wd-chips">${WD_SHORT.map((l, i) => `<button type="button" class="wd-chip${(day.weekdays || []).includes(i + 1) ? ' on' : ''}" data-wd="${i + 1}" aria-pressed="${(day.weekdays || []).includes(i + 1)}" aria-label="${esc(WD_LONG[i])}">${l}</button>`).join('')}</div>
+      </div>
       <div id="items"></div>
       <button type="button" class="secondary" id="add-ex">+ Añadir ejercicios</button>
       ${draft.days.length > 1 ? '<button type="button" class="secondary" id="remove-day">Eliminar este día</button>' : ''}
@@ -956,12 +972,18 @@ async function renderPlanEditor() {
   document.getElementById('plan-name').addEventListener('input', (e) => { draft.name = e.target.value; });
   document.getElementById('plan-student').addEventListener('change', (e) => { draft.studentId = e.target.value; });
   document.getElementById('day-title').addEventListener('input', (e) => { draft.days[draft.active].title = e.target.value; });
+  document.getElementById('wd-chips').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-wd]'); if (!b) return;
+    const d = draft.days[draft.active]; const n = Number(b.dataset.wd);
+    d.weekdays = (d.weekdays || []).includes(n) ? d.weekdays.filter((x) => x !== n) : [...(d.weekdays || []), n];
+    b.classList.toggle('on'); b.setAttribute('aria-pressed', String(b.classList.contains('on')));
+  });
 
   root.querySelectorAll('[data-day]').forEach((b) => {
     b.addEventListener('click', () => { draft.active = Number(b.dataset.day); renderPlanEditor(); });
   });
   document.getElementById('add-day').addEventListener('click', () => {
-    draft.days.push({ title: '', items: [] });
+    draft.days.push({ title: '', items: [], weekdays: [] });
     draft.active = draft.days.length - 1;
     renderPlanEditor();
   });
@@ -1016,7 +1038,7 @@ async function renderPlanEditor() {
     if (draft.days.some((d) => !d.items.length)) return showMessage('plan-msg', 'Algún día no tiene ejercicios. Añade alguno o elimina el día.');
     const btn = event.currentTarget;
     setBusy(btn, true, 'Guardando…');
-    const data = { days: draft.days.map((d, i) => ({ title: d.title.trim() || 'Día ' + (i + 1), items: d.items.map((it) => ({
+    const data = { days: draft.days.map((d, i) => ({ title: d.title.trim() || 'Día ' + (i + 1), weekdays: d.weekdays || [], items: d.items.map((it) => ({
       exercise_id: it.ex.id, name: it.ex.name, method: it.method, sets: toInt(it.sets, 3), reps: String(it.reps || '').trim() || '10', rest_seconds: toInt(it.rest, null), note: String(it.note || '').trim() || null,
     })) })) };
     const err = await saveTemplate(name, data);
@@ -1049,7 +1071,7 @@ async function savePlan() {
     if (planError) throw planError;
     planId = plan.id;
 
-    const dayRows = draft.days.map((d, i) => ({ plan_id: planId, position: i + 1, title: d.title.trim() || 'Día ' + (i + 1) }));
+    const dayRows = draft.days.map((d, i) => ({ plan_id: planId, position: i + 1, title: d.title.trim() || 'Día ' + (i + 1), ...(d.weekdays && d.weekdays.length ? { weekdays: [...d.weekdays].sort((x, y) => x - y) } : {}) }));
     const { data: savedDays, error: dayError } = await db.from('plan_days').insert(dayRows).select('id, position');
     if (dayError) throw dayError;
     const dayIds = new Map(savedDays.map((d) => [d.position, d.id]));
@@ -1100,7 +1122,7 @@ async function copyPlanTo(plan, studentId) {
     planId = np.id;
     const days = [...(plan.plan_days || [])].sort((a, b) => a.position - b.position);
     const { data: saved, error: e2 } = await db.from('plan_days')
-      .insert(days.map((d) => ({ plan_id: planId, position: d.position, title: d.title }))).select('id, position');
+      .insert(days.map((d) => ({ plan_id: planId, position: d.position, title: d.title, ...(d.weekdays && d.weekdays.length ? { weekdays: d.weekdays } : {}) }))).select('id, position');
     if (e2) throw e2;
     const ids = new Map(saved.map((d) => [d.position, d.id]));
     const rows = [];
@@ -1156,13 +1178,13 @@ async function openCopySheet(plan, opts = {}) {
 const tplSqlHint = ' (¿has ejecutado el archivo plantillas-y-panel.sql en Supabase?)';
 function planToTemplateData(plan) {
   const days = [...(plan.plan_days || [])].sort((x, y) => x.position - y.position);
-  return { days: days.map((d) => ({ title: d.title, items: [...(d.plan_exercises || [])].sort((x, y) => x.position - y.position).map((it) => ({
+  return { days: days.map((d) => ({ title: d.title, weekdays: d.weekdays || [], items: [...(d.plan_exercises || [])].sort((x, y) => x.position - y.position).map((it) => ({
     exercise_id: it.exercise_id, name: it.exercises ? it.exercises.name : '', method: it.method, sets: it.sets, reps: it.reps, rest_seconds: it.rest_seconds, note: it.note,
   })) })) };
 }
 function templateToPlan(t) {
   const days = (t.data && t.data.days) || [];
-  return { name: t.name, plan_days: days.map((d, i) => ({ position: i + 1, title: d.title, plan_exercises: (d.items || []).map((it, j) => ({
+  return { name: t.name, plan_days: days.map((d, i) => ({ position: i + 1, title: d.title, weekdays: d.weekdays || [], plan_exercises: (d.items || []).map((it, j) => ({
     position: j + 1, exercise_id: it.exercise_id, method: it.method, sets: it.sets, reps: it.reps, rest_seconds: it.rest_seconds, note: it.note,
   })) })) };
 }
@@ -1178,10 +1200,10 @@ async function templateToDraft(t) {
   const by = new Map((exs || []).map((e) => [e.id, e]));
   const d = newDraft();
   d.name = t.name;
-  d.days = days.map((day) => ({ title: day.title || '', items: (day.items || []).filter((it) => by.has(it.exercise_id)).map((it) => ({
+  d.days = days.map((day) => ({ title: day.title || '', weekdays: day.weekdays || [], items: (day.items || []).filter((it) => by.has(it.exercise_id)).map((it) => ({
     ex: by.get(it.exercise_id), method: it.method || 'Normal', sets: String(it.sets ?? 3), reps: String(it.reps ?? '10'), rest: it.rest_seconds ? String(it.rest_seconds) : '', note: it.note || '',
   })) }));
-  if (!d.days.length) d.days = [{ title: '', items: [] }];
+  if (!d.days.length) d.days = [{ title: '', items: [], weekdays: [] }];
   return d;
 }
 async function loadTemplates() {
@@ -1196,7 +1218,7 @@ async function loadTemplates() {
     const n = days.reduce((s, d) => s + (d.items || []).length, 0);
     return `<details class="ex"><summary><span class="ex-name">${esc(t.name)}</span><span class="pill">${days.length} ${days.length === 1 ? 'día' : 'días'} · ${n} ej.</span></summary>
       <div class="ex-body">
-        ${days.map((d, i) => `<div><strong>Día ${i + 1} · ${esc(d.title || '')}</strong>${(d.items || []).map((it) => `<p>• ${esc(it.name)} — ${esc(it.sets)} × ${esc(it.reps)}${it.method && it.method !== 'Normal' ? ' · ' + esc(it.method) : ''}</p>`).join('')}</div>`).join('')}
+        ${days.map((d, i) => `<div><strong>Día ${i + 1} · ${esc(d.title || '')}</strong>${d.weekdays && d.weekdays.length ? ` <span class="pill">${esc(wdText(d.weekdays))}</span>` : ''}${(d.items || []).map((it) => `<p>• ${esc(it.name)} — ${esc(it.sets)} × ${esc(it.reps)}${it.method && it.method !== 'Normal' ? ' · ' + esc(it.method) : ''}</p>`).join('')}</div>`).join('')}
         <button type="button" class="primary" data-tpl="assign" data-id="${esc(t.id)}">Asignar a alumnos</button>
         <button type="button" class="secondary" data-tpl="edit" data-id="${esc(t.id)}">Editar antes de asignar</button>
         <button type="button" class="secondary" data-tpl="del" data-id="${esc(t.id)}">Borrar plantilla</button>
@@ -1236,10 +1258,10 @@ async function renderPlans(notice) {
   document.getElementById('new-plan').addEventListener('click', () => { draft = null; renderPlanEditor(); });
   if (notice) showMessage('plans-msg', notice, 'ok');
 
-  const { data, error } = await db
+  const { data, error } = await queryPlansWithFallback((cal) => db
     .from('plans')
-    .select('id, name, student_id, created_at, student:profiles!plans_student_id_fkey(name), plan_days(id, position, title, plan_exercises(id, position, exercise_id, method, sets, reps, rest_seconds, note, exercises(name)))')
-    .order('created_at', { ascending: false });
+    .select('id, name, student_id, created_at, student:profiles!plans_student_id_fkey(name), plan_days(id, position, title, ' + (cal ? 'weekdays, ' : '') + 'plan_exercises(id, position, exercise_id, method, sets, reps, rest_seconds, note, exercises(name)))')
+    .order('created_at', { ascending: false }));
   const box = document.getElementById('plans');
   if (error) {
     box.innerHTML = '';
@@ -1256,7 +1278,7 @@ async function renderPlans(notice) {
       <details class="ex">
         <summary><span class="ex-name">${esc(p.name)}</span><span class="pill">${esc(p.student ? p.student.name : 'Alumno')}</span></summary>
         <div class="ex-body">
-          ${days.map((d) => `<div><strong>Día ${esc(d.position)} · ${esc(d.title)}</strong>${planLines(d)}</div>`).join('')}
+          ${days.map((d) => `<div><strong>Día ${esc(d.position)} · ${esc(d.title)}</strong>${d.weekdays && d.weekdays.length ? ` <span class="pill">${esc(wdText(d.weekdays))}</span>` : ''}${planLines(d)}</div>`).join('')}
           <button type="button" class="primary copy-plan" data-id="${esc(p.id)}">Copiar a otros alumnos</button>
           <button type="button" class="secondary tpl-plan" data-id="${esc(p.id)}">Guardar como plantilla</button>
           <button type="button" class="secondary del-plan" data-id="${esc(p.id)}">Borrar plan</button>
@@ -1373,7 +1395,7 @@ function weekStripHtml(rows) {
 async function loadMyPlans() {
   const box = document.getElementById('my-plans');
   const [plansRes, lastRes, weekRes] = await Promise.all([
-    db.from('plans').select('id, name, created_at, plan_days(id, position, title, plan_exercises(id))').eq('student_id', me.id).order('created_at', { ascending: false }),
+    queryPlansWithFallback((cal) => db.from('plans').select('id, name, created_at, plan_days(id, position, title, ' + (cal ? 'weekdays, ' : '') + 'plan_exercises(id))').eq('student_id', me.id).order('created_at', { ascending: false })),
     db.from('set_logs').select('plan_exercise_id, performed_on').eq('student_id', me.id).order('performed_on', { ascending: false }).limit(1),
     fetchTrainingDates(me.id).catch(() => []),
   ]);
@@ -1393,7 +1415,20 @@ async function loadMyPlans() {
   const last = lastRes.data && lastRes.data[0];
   let next = days[0];
   let label = 'Hoy te toca';
-  if (last) {
+  let restNote = '';
+  const scheduled = days.some((d) => d.weekdays && d.weekdays.length);
+  if (scheduled) {
+    // Plan con calendario: toca el día asignado al día de la semana de hoy.
+    const wd = todayWd();
+    const todayDay = days.find((d) => (d.weekdays || []).includes(wd));
+    if (todayDay) { next = todayDay; label = last && last.performed_on === localDate() ? 'Entreno de hoy' : 'Hoy te toca'; }
+    else {
+      let best = null, bestDist = 99;
+      days.forEach((d) => (d.weekdays || []).forEach((n) => { const dist = (n - wd + 7) % 7; if (dist > 0 && dist < bestDist) { bestDist = dist; best = d; } }));
+      next = best || days[0]; label = 'Hoy toca descanso';
+      restNote = best ? `Próximo entreno: ${bestDist === 1 ? 'mañana' : 'el ' + WD_LONG[(wd - 1 + bestDist) % 7]}.` : '';
+    }
+  } else if (last) {
     const idx = days.findIndex((d) => d.plan_exercises.some((e) => e.id === last.plan_exercise_id));
     if (idx >= 0) {
       if (last.performed_on === localDate()) { next = days[idx]; label = 'Entreno de hoy'; }
@@ -1403,7 +1438,7 @@ async function loadMyPlans() {
   const dayRow = (d) => `
     <div class="list-row day-btn" data-day="${esc(d.id)}" role="button" tabindex="0">
       <div class="num">${esc(d.position)}</div>
-      <div class="grow"><strong>${esc(d.title)}</strong><span class="muted">${d.plan_exercises.length === 1 ? '1 ejercicio' : d.plan_exercises.length + ' ejercicios'}</span></div>
+      <div class="grow"><strong>${esc(d.title)}</strong><span class="muted">${d.plan_exercises.length === 1 ? '1 ejercicio' : d.plan_exercises.length + ' ejercicios'}${d.weekdays && d.weekdays.length ? ' · ' + esc(wdText(d.weekdays)) : ''}</span></div>
       <span class="chev">${ICONS.chevron}</span>
     </div>`;
   box.innerHTML = `
@@ -1411,7 +1446,8 @@ async function loadMyPlans() {
       <p class="eyebrow">${label}</p>
       <h2 class="hero-title">Día ${esc(next.position)} · ${esc(next.title)}</h2>
       <p class="muted">${next.plan_exercises.length === 1 ? '1 ejercicio' : next.plan_exercises.length + ' ejercicios'} · ${esc(current.name)}</p>
-      <button type="button" class="primary big day-btn" data-day="${esc(next.id)}">Empezar entreno</button>
+      ${restNote ? `<p class="rest-note">${esc(restNote)}</p>` : ''}
+      <button type="button" class="primary big day-btn" data-day="${esc(next.id)}">${label === 'Hoy toca descanso' ? 'Entrenar igualmente' : 'Empezar entreno'}</button>
     </div>` : ''}
     ${streakHtml(computeStreak(weekRes || [], localDate()))}
     ${weekStripHtml((weekRes || []).filter((x) => x >= weekStartStr()).map((x) => ({ performed_on: x })))}

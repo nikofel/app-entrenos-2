@@ -1733,6 +1733,34 @@ function startRest(it, name, setNo) {
   rest.classList.remove('hidden', 'done');
 }
 
+// Progresión sugerida (reglas simples, sin IA): si en la última sesión completó todas las series
+// en el máximo del rango de repeticiones y no iba al límite, se propone subir un poco la carga.
+function suggestProgress(type, repsText, prevSets) {
+  if (type !== 'kg_reps' || !prevSets || !prevSets.length) return null;
+  const m = String(repsText || '').match(/(\d+)\s*(?:[-–a]\s*(\d+))?/);
+  if (!m) return null;
+  const lo = Number(m[1]); const hi = Number(m[2] || m[1]);
+  const w = prevSets.filter((x) => x.weight && x.reps);
+  if (!w.length) return null;
+  const maxW = Math.max(...w.map((x) => Number(x.weight)));
+  const top = w.filter((x) => Number(x.weight) === maxW);
+  const rp = prevSets.map((x) => x.rpe).filter(Boolean);
+  const rpe = rp.length ? Math.max(...rp.map(Number)) : null;
+  const allTop = w.length >= prevSets.length && w.every((x) => Number(x.reps) >= hi);
+  const step = maxW >= 20 ? 2.5 : 1;
+  const fmt = (n) => String(n).replace('.', ',');
+  if (allTop && (rpe === null || rpe <= 9)) {
+    const next = Math.round((maxW + step) * 100) / 100;
+    return { weight: next, text: 'Última vez hiciste ' + hi + ' reps en todas las series con ' + fmt(maxW) + ' kg' + (rpe ? ' (esfuerzo ' + rpe + ')' : '') + '. Hoy prueba con ' + fmt(next) + ' kg.' };
+  }
+  if (top.some((x) => Number(x.reps) < lo) && rpe !== null && rpe >= 10) {
+    const down = Math.round((maxW - step) * 100) / 100;
+    return { weight: down > 0 ? down : null, text: 'La última vez fue al límite y no llegaste a ' + lo + ' reps. Hoy repite o baja un poco (' + fmt(down) + ' kg).' };
+  }
+  if (allTop) return { weight: null, text: 'Fue al límite con ' + fmt(maxW) + ' kg. Repite el peso y busca que cueste un poco menos.' };
+  return { weight: null, text: 'Mantén ' + fmt(maxW) + ' kg e intenta sumar repeticiones hasta ' + hi + ' en todas las series.' };
+}
+
 async function renderWorkout(dayId) {
   hideNav();
   root.innerHTML = `
@@ -1768,12 +1796,9 @@ async function renderWorkout(dayId) {
   const ids = items.map((it) => it.id);
   const today = localDate();
 
-  const { data: logs, error: logError } = await db
-    .from('set_logs')
-    .select('plan_exercise_id, performed_on, set_number, weight, reps, seconds')
-    .in('plan_exercise_id', ids)
-    .eq('student_id', me.id)
-    .order('performed_on', { ascending: false });
+  const logQ = (cols) => db.from('set_logs').select(cols).in('plan_exercise_id', ids).eq('student_id', me.id).order('performed_on', { ascending: false });
+  let { data: logs, error: logError } = await logQ('plan_exercise_id, performed_on, set_number, weight, reps, seconds, rpe');
+  if (logError) ({ data: logs, error: logError } = await logQ('plan_exercise_id, performed_on, set_number, weight, reps, seconds'));
   if (logError) showMessage('w-msg', 'No he podido cargar tus registros anteriores. ' + friendlyError(logError));
 
   // Para cada ejercicio: lo de hoy (si ya lo anotó) y la sesión anterior más reciente.
@@ -1809,6 +1834,9 @@ async function renderWorkout(dayId) {
       rows += `<div class="setrow" style="--n:${nIn}" data-n="${n}"><span class="muted">Serie ${n}</span>${recordInputs(type, n, pv)}<button type="button" class="setok" aria-label="Serie ${n} hecha: empezar descanso">✓</button></div>`;
       void done;
     }
+    const sug = suggestProgress(type, it.reps, prevSets);
+    const curRpe = (mine.find((m) => m.rpe) || {}).rpe || '';
+    const rpeRow = `<div class="rpe-row" data-rpe="${curRpe}"><span class="muted">Esfuerzo</span>${[6, 7, 8, 9, 10].map((v) => `<button type="button" class="rpe ${String(curRpe) === String(v) ? 'on' : ''}" data-v="${v}" aria-label="Esfuerzo ${v} de 10">${v}</button>`).join('')}</div>`;
     return `
       <div class="card w-ex ${mine.length ? 'done' : ''}" data-id="${esc(it.id)}" data-type="${esc(type)}">
         <div class="item-head"><div class="ex-title"><span class="num sm">${items.indexOf(it) + 1}</span><strong>${esc(it.exercises.name)}</strong></div><span class="doneflag" aria-label="Hecho">${ICONS.check}</span></div>
@@ -1819,7 +1847,9 @@ async function renderWorkout(dayId) {
         ${it.exercises.warning ? `<p class="ex-warn">${esc(it.exercises.warning)}</p>` : ''}
         ${rec ? `<p class="rec-line">🏆 Tu récord: <strong>${esc(rec.text)}</strong> <span class="muted">(${esc(shortDate(rec.date))})</span></p>` : ''}
         <p class="muted">${prev ? 'Última vez (' + esc(shortDate(prev.date)) + '): ' + esc(prevSets.map((s) => formatSet(type, s)).join(' · ')) : 'Primera vez con este ejercicio.'}</p>
+        ${sug ? `<div class="suggest"><span>💡 ${esc(sug.text)}</span>${sug.weight ? `<button type="button" class="use-sug" data-w="${sug.weight}">Usar ${esc(String(sug.weight).replace('.', ','))} kg</button>` : ''}</div>` : ''}
         ${rows}
+        ${type === 'kg_reps' || type === 'reps' ? rpeRow + '<p class="muted rpe-help">Esfuerzo: 10 = no podías más · 8 = te quedaban 2 repeticiones</p>' : ''}
         <button type="button" class="primary save-ex">Guardar ejercicio</button>
         <p class="muted w-status" aria-live="polite">${mine.length ? 'Ya guardado hoy. Si lo vuelves a guardar, se sustituye.' : ''}</p>
       </div>`;
@@ -1854,6 +1884,21 @@ async function renderWorkout(dayId) {
       startRest(it, card.querySelector('strong').textContent, ok.closest('.setrow').dataset.n);
       return;
     }
+    const rp = event.target.closest('.rpe');
+    if (rp) {
+      const row = rp.closest('.rpe-row');
+      const on = rp.classList.contains('on');
+      row.querySelectorAll('.rpe').forEach((b) => b.classList.remove('on'));
+      if (!on) rp.classList.add('on');
+      row.dataset.rpe = on ? '' : rp.dataset.v;
+      return;
+    }
+    const us = event.target.closest('.use-sug');
+    if (us) {
+      us.closest('.w-ex').querySelectorAll('.setrow input[data-k="weight"]').forEach((inp) => { if (!inp.value.trim()) inp.value = us.dataset.w; });
+      us.textContent = 'Puesto ✓';
+      return;
+    }
     const how = event.target.closest('.how');
     if (how) {
       const found = items.find((x) => x.id === how.dataset.ex);
@@ -1878,9 +1923,12 @@ async function renderWorkout(dayId) {
       if (any) rows.push(rec);
     });
     if (!rows.length) { status.textContent = 'Anota al menos una serie.'; return; }
+    const rpeVal = Number((card.querySelector('.rpe-row') || { dataset: {} }).dataset.rpe) || null;
+    if (rpeVal) rows.forEach((r) => { r.rpe = rpeVal; });
     setBusy(button, true, 'Guardando…');
     const del = await db.from('set_logs').delete().eq('plan_exercise_id', card.dataset.id).eq('student_id', me.id).eq('performed_on', today);
-    const ins = del.error ? del : await db.from('set_logs').insert(rows);
+    let ins = del.error ? del : await db.from('set_logs').insert(rows);
+    if (ins.error && rpeVal) { rows.forEach((r) => { delete r.rpe; }); ins = await db.from('set_logs').insert(rows); }
     setBusy(button, false, 'Guardar ejercicio');
     status.textContent = ins.error ? friendlyError(ins.error) : 'Guardado ✓ (' + rows.length + (rows.length === 1 ? ' serie)' : ' series)');
     if (!ins.error) { card.classList.add('done'); updateProgress(); }

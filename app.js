@@ -1141,11 +1141,30 @@ function numOrNull(text) {
   return Number.isFinite(n) ? n : null;
 }
 
+
+function weekStartStr() {
+  const d = new Date(); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function weekStripHtml(rows) {
+  const done = new Set((rows || []).map((r) => r.performed_on));
+  const start = new Date(); start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  const names = ['L', 'M', 'X', 'J', 'V', 'S', 'D']; const today = localDate(); let n = 0; let cells = '';
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(start); d.setDate(start.getDate() + i);
+    const s = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const isDone = done.has(s); if (isDone) n++;
+    cells += `<div class="wd${isDone ? ' done' : ''}${s === today ? ' today' : ''}"><div class="dot">${isDone ? '✓' : ''}</div>${names[i]}</div>`;
+  }
+  return `<div class="wk-wrap"><div class="wk-head"><h2 class="sec">Esta semana</h2><strong>${n} ${n === 1 ? 'día' : 'días'} entrenado${n === 1 ? '' : 's'}</strong></div><div class="week">${cells}</div></div>`;
+}
+
 async function loadMyPlans() {
   const box = document.getElementById('my-plans');
-  const [plansRes, lastRes] = await Promise.all([
+  const [plansRes, lastRes, weekRes] = await Promise.all([
     db.from('plans').select('id, name, created_at, plan_days(id, position, title, plan_exercises(id))').eq('student_id', me.id).order('created_at', { ascending: false }),
     db.from('set_logs').select('plan_exercise_id, performed_on').eq('student_id', me.id).order('performed_on', { ascending: false }).limit(1),
+    db.from('set_logs').select('performed_on').eq('student_id', me.id).gte('performed_on', weekStartStr()).limit(500),
   ]);
   if (!box) return;
   if (plansRes.error) {
@@ -1183,6 +1202,7 @@ async function loadMyPlans() {
       <p class="muted">${next.plan_exercises.length === 1 ? '1 ejercicio' : next.plan_exercises.length + ' ejercicios'} · ${esc(current.name)}</p>
       <button type="button" class="primary big day-btn" data-day="${esc(next.id)}">Empezar entreno</button>
     </div>` : ''}
+    ${weekStripHtml(weekRes && weekRes.data)}
     <section>
       <h2 class="sec">${esc(current.name)}</h2>
       <div class="list">${days.map(dayRow).join('')}</div>

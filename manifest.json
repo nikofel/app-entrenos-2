@@ -4,7 +4,7 @@
   "description": "Planes de entrenamiento, registro y rangos de fuerza.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#0F1115",
+  "background_color": "#080A0F",
   "theme_color": "#0F1115",
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },

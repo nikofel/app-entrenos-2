@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0F1115">
+<meta name="theme-color" content="#080A0F">
 <title>Entrenos</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
@@ -302,6 +302,57 @@ button.how { align-self: flex-start; margin: 2px 0 6px; padding: 8px 14px; borde
 .dur { margin: 6px 0 0; font-size: 14px; color: #C6F135; }
 .thumb.side, .sheet-thumb.side { background: radial-gradient(circle at 50% 38%, #2C4A2E, #101A12 75%); }
 .thumb.side .tview, .sheet-thumb.side .tview { color: #CFF5C4; }
+
+/* ===== Diseño v3: paleta tinta + lima + acentos ===== */
+:root {
+  --bg: #080A0F; --card: #11151C; --line: #1F2632; --field: #171C26; --field-line: #2A3342;
+  --text: #F4F6FA; --muted: #98A1B2; --accent: #C8FF3D; --accent-2: #5EEAD4; --hot: #FF8A3D; --warn: #FFAA33;
+  --r: 22px;
+}
+html, body { background: var(--bg); }
+body {
+  font-family: Inter, system-ui, sans-serif; letter-spacing: -.005em; -webkit-font-smoothing: antialiased;
+  background:
+    radial-gradient(620px 380px at 0% -6%, rgba(200,255,61,.13), transparent 62%),
+    radial-gradient(560px 420px at 100% 4%, rgba(94,234,212,.10), transparent 62%),
+    radial-gradient(700px 500px at 50% 112%, rgba(120,90,255,.09), transparent 60%), var(--bg);
+  background-attachment: fixed;
+}
+h1, h2.hero-title, .hero-title, .stat strong, .big-num { font-family: 'Space Grotesk', Inter, sans-serif; letter-spacing: -.02em; }
+.card, .xcard, .list-row, .stat, .rank-row, .empty {
+  background: linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,.012)), var(--card);
+  border: 1px solid var(--line); box-shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 12px 30px rgba(0,0,0,.32);
+}
+.list-row { transition: transform .15s ease, border-color .2s ease, background .2s; }
+.list-row:active { transform: scale(.985); }
+@media (hover:hover) { .list-row:hover, .xcard:hover { border-color: rgba(200,255,61,.35); } }
+.list-row .num { background: rgba(200,255,61,.10); color: var(--accent); border: 1px solid rgba(200,255,61,.22); font-family: 'Space Grotesk', sans-serif; font-weight: 700; }
+.primary, .tabs .on, .chip.on { background: linear-gradient(135deg, #D9FF63 0%, #B7F02B 55%, #8EE04A 100%); color: #0A0D12; }
+.primary { box-shadow: 0 10px 26px rgba(200,255,61,.25), 0 1px 0 rgba(255,255,255,.5) inset; }
+.eyebrow { color: var(--accent); letter-spacing: .12em; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.sec { letter-spacing: .1em; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+.hero {
+  background: linear-gradient(150deg, rgba(200,255,61,.14), rgba(94,234,212,.06) 45%, rgba(17,21,28,.9) 80%), var(--card);
+  border: 1px solid rgba(200,255,61,.22); border-radius: 28px; padding: 20px;
+  box-shadow: 0 20px 44px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.03) inset;
+}
+.hero-title { font-size: 24px; line-height: 1.2; }
+.nav { background: rgba(14,18,25,.86); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border-color: #222B38; }
+.nav button.on { background: rgba(200,255,61,.14); box-shadow: 0 0 0 1px rgba(200,255,61,.22) inset; }
+input:focus, select:focus { box-shadow: 0 0 0 3px rgba(200,255,61,.2); }
+.pill { background: rgba(255,255,255,.07); }
+/* Semana */
+.week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; padding: 14px 12px; border-radius: 22px; background: var(--card); border: 1px solid var(--line); }
+.week .wd { display: flex; flex-direction: column; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); font-weight: 600; }
+.week .dot { width: 30px; height: 30px; border-radius: 50%; border: 1.5px dashed #323B4B; display: flex; align-items: center; justify-content: center; font-size: 13px; color: #5A6579; }
+.week .wd.done .dot { background: linear-gradient(135deg, #D9FF63, #8EE04A); border: none; color: #0A0D12; box-shadow: 0 4px 14px rgba(200,255,61,.3); font-weight: 800; }
+.week .wd.today .dot { border: 2px solid var(--accent); border-style: solid; color: var(--accent); }
+.week .wd.today { color: var(--text); }
+.wk-head { display: flex; justify-content: space-between; align-items: baseline; }
+.wk-head strong { font-family: 'Space Grotesk', sans-serif; font-size: 15px; }
+.wk-wrap { display: flex; flex-direction: column; gap: 10px; }
+@media (prefers-reduced-motion: no-preference) { .hero .primary { animation: glow 3.2s ease-in-out infinite; } }
+@keyframes glow { 0%,100% { box-shadow: 0 10px 26px rgba(200,255,61,.22); } 50% { box-shadow: 0 10px 34px rgba(200,255,61,.42); } }
 </style>
 </head>
 <body>

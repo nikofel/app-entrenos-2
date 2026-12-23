@@ -1142,6 +1142,50 @@ function numOrNull(text) {
 }
 
 
+
+// Supabase devuelve como máximo 1000 filas por consulta: leemos por páginas.
+async function pageAll(make) {
+  const out = [];
+  for (let from = 0; from < 30000; from += 1000) {
+    const { data, error } = await make().range(from, from + 999);
+    if (error) throw error;
+    out.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+async function fetchTrainingDates(studentId) {
+  const rows = await pageAll(() => db.from('set_logs').select('performed_on').eq('student_id', studentId).order('performed_on', { ascending: false }).order('id'));
+  return [...new Set(rows.map((r) => r.performed_on))];
+}
+const dayNum = (s) => { const [y, m, d] = s.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 86400000); };
+// Racha: días entrenados encadenados; se permiten hasta 2 días seguidos de descanso entre uno y otro.
+const STREAK_MAX_GAP = 3;
+function computeStreak(dates, today) {
+  const ds = [...new Set(dates)].map(dayNum).sort((x, y) => x - y);
+  if (!ds.length) return { current: 0, best: 0, alive: false, last: null, deadline: null, trainedToday: false };
+  let best = 1, run = 1;
+  for (let i = 1; i < ds.length; i++) { run = ds[i] - ds[i - 1] <= STREAK_MAX_GAP ? run + 1 : 1; if (run > best) best = run; }
+  const t = dayNum(today); const last = ds[ds.length - 1];
+  const alive = t - last <= STREAK_MAX_GAP;
+  const current = alive ? run : 0;
+  return { current, best, alive, last, trainedToday: last === t, daysLeft: alive ? last + STREAK_MAX_GAP - t + 1 : 0 };
+}
+function streakHtml(st) {
+  const flame = '<svg viewBox="0 0 32 40" width="34" height="42" aria-hidden="true"><defs><linearGradient id="fl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD84D"/><stop offset=".55" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FF3D5E"/></linearGradient></defs><path d="M16,1 C18,9 28,13 28,25 C28,33 22,39 16,39 C10,39 4,33 4,25 C4,19 8,16 10,11 C11,15 13,16 14,16 C14,10 14,5 16,1 Z" fill="url(#fl)"/><path d="M16,18 C18,22 22,24 22,29 C22,33 19,35 16,35 C13,35 10,33 10,29 C10,25 15,23 16,18 Z" fill="#FFF3B0" fill-opacity=".9"/></svg>';
+  let line, cls = '';
+  if (!st.current) line = st.best ? `Tu mejor racha fue de ${st.best} ${st.best === 1 ? 'día' : 'días'}. ¡Entrena hoy y empieza otra!` : 'Entrena hoy y empieza tu racha.';
+  else if (st.trainedToday) line = '¡Hoy ya cuenta! Sigue así.';
+  else if (st.daysLeft <= 1) { line = 'Hoy es tu último día para mantenerla.'; cls = ' risk'; }
+  else line = `Puedes descansar, pero vuelve a entrenar en ${st.daysLeft} días como mucho.`;
+  const n = st.current;
+  return `<div class="streak${n ? '' : ' off'}${cls}">
+    <div class="st-flame">${flame}</div>
+    <div class="st-main"><div class="st-num"><strong>${n}</strong><span>${n === 1 ? 'día de racha' : 'días de racha'}</span></div><p>${esc(line)}</p></div>
+    <div class="st-best"><span>Récord</span><strong>${Math.max(st.best, n)}</strong></div>
+  </div>`;
+}
+
 function weekStartStr() {
   const d = new Date(); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow);
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -1164,7 +1208,7 @@ async function loadMyPlans() {
   const [plansRes, lastRes, weekRes] = await Promise.all([
     db.from('plans').select('id, name, created_at, plan_days(id, position, title, plan_exercises(id))').eq('student_id', me.id).order('created_at', { ascending: false }),
     db.from('set_logs').select('plan_exercise_id, performed_on').eq('student_id', me.id).order('performed_on', { ascending: false }).limit(1),
-    db.from('set_logs').select('performed_on').eq('student_id', me.id).gte('performed_on', weekStartStr()).limit(500),
+    fetchTrainingDates(me.id).catch(() => []),
   ]);
   if (!box) return;
   if (plansRes.error) {
@@ -1202,7 +1246,8 @@ async function loadMyPlans() {
       <p class="muted">${next.plan_exercises.length === 1 ? '1 ejercicio' : next.plan_exercises.length + ' ejercicios'} · ${esc(current.name)}</p>
       <button type="button" class="primary big day-btn" data-day="${esc(next.id)}">Empezar entreno</button>
     </div>` : ''}
-    ${weekStripHtml(weekRes && weekRes.data)}
+    ${streakHtml(computeStreak(weekRes || [], localDate()))}
+    ${weekStripHtml((weekRes || []).filter((x) => x >= weekStartStr()).map((x) => ({ performed_on: x })))}
     <section>
       <h2 class="sec">${esc(current.name)}</h2>
       <div class="list">${days.map(dayRow).join('')}</div>
@@ -1237,12 +1282,12 @@ function formatSet(type, s) {
 
 // ---------- récords e historial ----------
 async function fetchAllLogs(studentId) {
-  const { data, error } = await db
+  const data = await pageAll(() => db
     .from('set_logs')
     .select('performed_on, set_number, weight, reps, seconds, plan_exercises(exercise_id, exercises(id, name, record_type))')
     .eq('student_id', studentId)
-    .order('performed_on', { ascending: false });
-  if (error) throw error;
+    .order('performed_on', { ascending: false })
+    .order('id'));
   return (data || []).filter((l) => l.plan_exercises && l.plan_exercises.exercises);
 }
 const nz = (v) => v !== null && v !== undefined && Number(v) > 0;
@@ -1602,15 +1647,15 @@ async function renderWorkout(dayId) {
 
 // 9 niveles, cada uno con 3 subniveles (3 es el más bajo y 1 el más alto, como en los juegos).
 const TIERS = [
-  { name: 'Hierro', color: '#6E7A8C' },
-  { name: 'Bronce', color: '#CD7F32' },
-  { name: 'Plata', color: '#C3CBD6' },
-  { name: 'Oro', color: '#FFC83D' },
-  { name: 'Platino', color: '#4FD8E0' },
-  { name: 'Esmeralda', color: '#2ECC71' },
-  { name: 'Diamante', color: '#5AA9FF' },
-  { name: 'Maestro', color: '#A855F7' },
-  { name: 'Titán', color: '#FF4D5E' },
+  { name: 'Hierro', color: '#8C9BB2' },
+  { name: 'Bronce', color: '#F08A3C' },
+  { name: 'Plata', color: '#D5E2F5' },
+  { name: 'Oro', color: '#FFC61A' },
+  { name: 'Platino', color: '#2EE6EE' },
+  { name: 'Esmeralda', color: '#1FE57A' },
+  { name: 'Diamante', color: '#3F9BFF' },
+  { name: 'Maestro', color: '#B45BFF' },
+  { name: 'Titán', color: '#FF3358' },
 ];
 const NO_DATA = '#9AA1AD';
 // Fracción de la referencia "élite" de cada músculo a la que empieza cada nivel.
@@ -1705,36 +1750,67 @@ function overallLevel(ranks) {
   return { level: levelFromFraction(mean), count: withData.length };
 }
 
-// Insignia (escudo) de cada nivel, dibujada con formas sencillas. lit = cuántas marcas se iluminan (1..3).
+// Insignia (escudo) de cada nivel. lit = cuántas gemas se iluminan (1..3).
 function badgeSvg(tier, lit, size) {
   const col = TIERS[tier].color;
-  const light = mixColor(col, 0.45);
-  const dark = mixColor(col, -0.35);
-  const id = 'bg' + tier + '_' + Math.random().toString(36).slice(2, 7);
-  const SH = 'M24,3 L42,9 V24 C42,35 34,43 24,46 C14,43 6,35 6,24 V9 Z';
-  const star = (cx, cy, r) => {
+  const light = mixColor(col, 0.55);
+  const mid = mixColor(col, 0.2);
+  const dark = mixColor(col, -0.45);
+  const deep = mixColor(col, -0.7);
+  const uid = 'b' + tier + Math.random().toString(36).slice(2, 7);
+  const SH = 'M24,2.5 L43,8.5 V24 C43,36 35,44 24,47.5 C13,44 5,36 5,24 V8.5 Z';
+  const star = (cx, cy, r, n, k) => {
     let p = '';
-    for (let i = 0; i < 10; i++) {
-      const rad = (Math.PI / 5) * i - Math.PI / 2;
-      const rr = i % 2 ? r * 0.45 : r;
+    for (let i = 0; i < n * 2; i++) {
+      const rad = (Math.PI / n) * i - Math.PI / 2;
+      const rr = i % 2 ? r * k : r;
       p += (i ? 'L' : 'M') + (cx + rr * Math.cos(rad)).toFixed(1) + ',' + (cy + rr * Math.sin(rad)).toFixed(1);
     }
     return p + 'Z';
   };
-  const deco = [
-    `<path d="M24,5 L43,40 H5 Z" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M24,17 L33,34 H15 Z" fill="${dark}" fill-opacity=".45"/>`,
-    `<path d="${SH}" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M24,10 L36,14 V24 C36,31 31,37 24,40 C17,37 12,31 12,24 V14 Z" fill="none" stroke="${light}" stroke-width="2"/>`,
-    `<path d="${SH}" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M10,18 L24,26 L38,18 V25 L24,33 L10,25 Z" fill="${light}" fill-opacity=".85"/>`,
-    `<path d="${SH}" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="${star(24, 25, 11)}" fill="${light}" stroke="${dark}" stroke-width="1"/>`,
-    `<path d="${SH}" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M24,12 L35,25 L24,38 L13,25 Z" fill="${light}" stroke="${dark}" stroke-width="1.2"/>`,
-    `<path d="M24,3 L42,13 V33 L24,45 L6,33 V13 Z" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M24,10 L35,16 V30 L24,38 L13,30 V16 Z" fill="${light}" fill-opacity=".8"/><path d="M13,16 L24,23 L35,16 M24,23 V38" fill="none" stroke="${dark}" stroke-width="1"/>`,
-    `<path d="M12,9 H36 L45,20 L24,45 L3,20 Z" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M3,20 H45 M12,9 L18,20 L24,45 L30,20 L36,9 M18,20 L24,9 L30,20" fill="none" stroke="${light}" stroke-width="1.2"/>`,
-    `<path d="M6,12 C-3,13 -3,27 7,31 L11,22 Z M42,12 C51,13 51,27 41,31 L37,22 Z" fill="${dark}"/><path d="${SH}" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="${star(24, 25, 11)}" fill="${light}" stroke="${dark}" stroke-width="1"/>`,
-    `<path d="M10,13 L15,4 L24,11 L33,4 L38,13 Z" fill="${light}" stroke="${dark}" stroke-width="1.5" stroke-linejoin="round"/><path d="M24,10 L41,15 V26 C41,35 33,42 24,45 C15,42 7,35 7,26 V15 Z" fill="url(#${id})" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M24,18 C31,24 30,33 24,37 C18,33 17,24 24,18 Z" fill="${light}" stroke="${dark}" stroke-width="1"/>`,
+  const ST = `stroke="${deep}" stroke-width="1.1" stroke-linejoin="round"`;
+  const emblem = [
+    // Hierro: tuerca
+    `<path d="${star(24, 25, 11.5, 3, 1)}" fill="none"/><path d="M24,13.5 L34,19.2 V30.8 L24,36.5 L14,30.8 V19.2 Z" fill="url(#${uid}l)" ${ST}/><circle cx="24" cy="25" r="4.2" fill="${deep}" stroke="${light}" stroke-width="1"/>`,
+    // Bronce: un galón
+    `<path d="M11,22 L24,13 L37,22 V29 L24,20 L11,29 Z" fill="url(#${uid}l)" ${ST}/><path d="M11,32 L24,23 L37,32 V37 L24,28 L11,37 Z" fill="${mid}" fill-opacity=".35" ${ST}/>`,
+    // Plata: dos galones
+    `<path d="M11,18 L24,10 L37,18 V24 L24,16 L11,24 Z" fill="url(#${uid}l)" ${ST}/><path d="M11,29 L24,21 L37,29 V35 L24,27 L11,35 Z" fill="url(#${uid}l)" ${ST}/>`,
+    // Oro: estrella
+    `<path d="${star(24, 25.5, 14, 5, 0.46)}" fill="url(#${uid}l)" ${ST}/><path d="${star(24, 25.5, 6, 5, 0.5)}" fill="#fff" fill-opacity=".55"/>`,
+    // Platino: destello
+    `<path d="M24,9 C25.5,19 28.5,22.5 39,25 C28.5,27.5 25.5,31 24,41 C22.5,31 19.5,27.5 9,25 C19.5,22.5 22.5,19 24,9 Z" fill="url(#${uid}l)" ${ST}/><circle cx="24" cy="25" r="3" fill="#fff" fill-opacity=".85"/>`,
+    // Esmeralda: gema octogonal
+    `<path d="M16,12 H32 L39,19 V31 L32,38 H16 L9,31 V19 Z" fill="url(#${uid}l)" ${ST}/><path d="M16,12 L20,19 H28 L32,12 M20,19 L17,25 L20,31 H28 L31,25 L28,19 M9,19 H20 M39,19 H28 M9,31 H20 M39,31 H28 M16,38 L20,31 M32,38 L28,31" fill="none" stroke="${deep}" stroke-opacity=".7" stroke-width=".9"/><path d="M20,19 H28 L31,25 L28,31 H20 L17,25 Z" fill="#fff" fill-opacity=".28"/>`,
+    // Diamante: brillante
+    `<path d="M14,11 H34 L42,21 L24,41 L6,21 Z" fill="url(#${uid}l)" ${ST}/><path d="M6,21 H42 M14,11 L19,21 L24,41 L29,21 L34,11 M19,21 L24,11 L29,21" fill="none" stroke="${deep}" stroke-opacity=".75" stroke-width=".9"/><path d="M19,21 L24,11 L29,21 Z" fill="#fff" fill-opacity=".5"/>`,
+    // Maestro: estrella
+    `<path d="${star(24, 25.5, 13, 6, 0.5)}" fill="url(#${uid}l)" ${ST}/><circle cx="24" cy="25.5" r="4" fill="#fff" fill-opacity=".75"/>`,
+    // Titán: llama
+    `<path d="M24,13 C33,22 32,33 24,39 C16,33 15,22 24,13 Z" fill="url(#${uid}l)" ${ST}/><path d="M24,21 C28,26 27,31 24,34 C21,31 20,26 24,21 Z" fill="#fff" fill-opacity=".85"/>`,
   ][tier];
-  const pips = [0, 1, 2].map((i) => `<circle cx="${17 + i * 7}" cy="52" r="2.4" fill="${i < lit ? '#fff' : 'rgba(255,255,255,.22)'}"/>`).join('');
+  const wingsSvg = tier === 7
+    ? `<path d="M7,20 C-1,13 -4,19 -3,23 C1,23 3,25 5,28 C1,28 -1,31 -1,35 C4,33 9,33 11,36 Z" fill="url(#${uid}w)" ${ST}/><path d="M41,20 C49,13 52,19 51,23 C47,23 45,25 43,28 C47,28 49,31 49,35 C44,33 39,33 37,36 Z" fill="url(#${uid}w)" ${ST}/>`
+    : tier === 8
+      ? `<path d="M7,17 C-3,6 -7,13 -6,19 C-1,19 2,21 4,25 C-1,25 -4,29 -4,34 C2,31 8,32 11,36 Z" fill="url(#${uid}w)" ${ST}/><path d="M41,17 C51,6 55,13 54,19 C49,19 46,21 44,25 C49,25 52,29 52,34 C46,31 40,32 37,36 Z" fill="url(#${uid}w)" ${ST}/><path d="M7,23 C2,19 0,22 1,25 M41,23 C46,19 48,22 47,25" fill="none" stroke="${light}" stroke-width="1"/>`
+      : '';
+  const crown = tier === 8 ? `<path d="M11,12 L13,2 L19,8 L24,0 L29,8 L35,2 L37,12 Z" fill="url(#${uid}l)" stroke="${deep}" stroke-width="1.1" stroke-linejoin="round"/><circle cx="24" cy="4" r="1.5" fill="#fff"/>` : '';
+  const gems = [0, 1, 2].map((i) => {
+    const on = i < lit;
+    return `<path d="M${17 + i * 7},49.6 l2.4,2.4 l-2.4,2.6 l-2.4,-2.6 Z" fill="${on ? '#fff' : 'rgba(255,255,255,.2)'}" ${on ? `stroke="${col}" stroke-width=".8"` : ''}/>`;
+  }).join('');
   const h = Math.round(size * 56 / 48);
-  return `<svg class="badge" width="${size}" height="${h}" viewBox="-6 0 60 56" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${light}"/><stop offset="1" stop-color="${col}"/></linearGradient></defs>${deco}${pips}</svg>`;
+  const glow = tier >= 3 ? `style="filter:drop-shadow(0 0 ${Math.max(3, Math.round(size / 9))}px ${col}99)"` : '';
+  const defs = `<defs>
+    <linearGradient id="${uid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${light}"/><stop offset=".45" stop-color="${col}"/><stop offset="1" stop-color="${dark}"/></linearGradient>
+    <linearGradient id="${uid}l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".25" stop-color="${light}"/><stop offset="1" stop-color="${mid}"/></linearGradient>
+    <linearGradient id="${uid}w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${light}"/><stop offset="1" stop-color="${dark}"/></linearGradient>
+    <clipPath id="${uid}c"><path d="${SH}"/></clipPath></defs>`;
+  const body = `<path d="${SH}" fill="url(#${uid})" stroke="${deep}" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="${SH}" fill="none" stroke="${light}" stroke-opacity=".85" stroke-width="1" transform="translate(24 25) scale(.9) translate(-24 -25)"/>
+    <g clip-path="url(#${uid}c)"><path d="M0,0 H48 V20 C36,26 12,26 0,17 Z" fill="#fff" fill-opacity=".2"/><path d="M24,2 L43,8 V24 C43,36 35,44 24,47.5 Z" fill="${deep}" fill-opacity=".16"/></g>`;
+  const inner = `<g transform="translate(24 25.5) scale(.82) translate(-24 -25.5)">${emblem}</g>`;
+  return `<svg class="badge" width="${size}" height="${h}" viewBox="-8 -2 64 60" aria-hidden="true" ${glow}>${defs}${wingsSvg}${body}${inner}${crown}${gems}</svg>`;
 }
 function levelBadge(level, size) {
   const p = levelParts(level);
@@ -1811,12 +1887,11 @@ function bindRankInfo(container, ranks) {
 }
 
 async function fetchRanks(studentId, bw, sex) {
-  const { data, error } = await db
+  const data = await pageAll(() => db
     .from('set_logs')
     .select('weight, reps, plan_exercises(method, exercises(source_id, muscle_group, record_type, extra_load))')
     .eq('student_id', studentId)
-    .limit(5000);
-  if (error) throw error;
+    .order('id', { ascending: true }));
   return computeRanks(data, bw, sex);
 }
 

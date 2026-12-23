@@ -17,6 +17,38 @@ function esc(text) {
   ));
 }
 
+
+// Foto de perfil: solo se guarda una miniatura cuadrada pequeña (data URL).
+function avatarHtml(name, url, cls) {
+  const safe = typeof url === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(url) ? url : '';
+  return safe
+    ? `<div class="avatar ${cls || ''} has-img" aria-hidden="true"><img src="${safe}" alt=""></div>`
+    : `<div class="avatar ${cls || ''}" aria-hidden="true">${esc(initials(name))}</div>`;
+}
+function resizeImageFile(file, size) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(img.width, img.height);
+      const c = document.createElement('canvas'); c.width = c.height = size;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#11151C'; ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('No he podido leer esa imagen.')); };
+    img.src = url;
+  });
+}
+// Lista de alumnos con foto; si la columna avatar_url aún no existe, cae a la consulta sin foto.
+async function selectStudents(coachId) {
+  let r = await db.from('profiles').select('id, name, avatar_url').eq('coach_id', coachId).order('name');
+  if (r.error) r = await db.from('profiles').select('id, name').eq('coach_id', coachId).order('name');
+  return r;
+}
+
 function initials(name) {
   const parts = String(name || '?').trim().split(/\s+/).slice(0, 2);
   return parts.map((p) => p[0] || '').join('').toUpperCase() || '?';
@@ -55,6 +87,7 @@ function toInt(value, fallback) {
 // ---------- navegación inferior ----------
 
 const ICONS = {
+  users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.8a3.4 3.4 0 010 6.4M18 14.8c2 .6 3.3 2.3 3.6 5.2"/></svg>',
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>',
   dumbbell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/></svg>',
   plans: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h4"/></svg>',
@@ -81,7 +114,7 @@ function showNav(active) {
   const isCoach = me && me.role === 'coach';
   const items = isCoach
     ? [['home', 'Inicio', 'home'], ['plans', 'Planes', 'plans'], ['library', 'Biblioteca', 'book']]
-    : [['home', 'Entreno', 'dumbbell'], ['history', 'Historial', 'plans'], ['ranks', 'Rangos', 'rank'], ['library', 'Biblioteca', 'book'], ['profile', 'Perfil', 'user']];
+    : [['home', 'Entreno', 'dumbbell'], ['history', 'Historial', 'plans'], ['ranks', 'Rangos', 'rank'], ['social', 'Amigos', 'users'], ['library', 'Biblioteca', 'book'], ['profile', 'Perfil', 'user']];
   nav.innerHTML = '<div class="nav-in">' + items.map(([id, label, icon]) =>
     `<button type="button" data-nav="${id}" class="${id === active ? 'on' : ''}" ${id === active ? 'aria-current="page"' : ''}>${ICONS[icon]}<span>${label}</span></button>`
   ).join('') + '</div>';
@@ -96,6 +129,7 @@ function showNav(active) {
     if (b.dataset.nav === 'ranks') renderRanks();
     if (b.dataset.nav === 'history') renderHistory();
     if (b.dataset.nav === 'profile') renderProfile();
+    if (b.dataset.nav === 'social') renderSocial();
   };
 }
 
@@ -243,7 +277,7 @@ async function renderHome(user) {
   const isCoach = profile.role === 'coach';
   root.innerHTML = `
     <header class="hello">
-      <div class="avatar big" aria-hidden="true">${esc(initials(profile.name))}</div>
+      ${avatarHtml(profile.name, profile.avatar_url, 'big')}
       <div>
         <p class="muted">${greeting()} 👋</p>
         <h1>${esc((profile.name || 'bienvenido').split(' ')[0])}</h1>
@@ -295,11 +329,7 @@ async function renderCoach(profile) {
     if (el && data) el.textContent = data.length;
   });
 
-  const { data, error } = await db
-    .from('profiles')
-    .select('id, name')
-    .eq('coach_id', profile.id)
-    .order('name');
+  const { data, error } = await selectStudents(profile.id);
   const box = document.getElementById('students');
   if (!box) return;
   if (error) {
@@ -313,7 +343,7 @@ async function renderCoach(profile) {
   }
   box.innerHTML = data.map((s) => `
     <div class="list-row student-row" data-id="${esc(s.id)}" data-name="${esc(s.name || 'Sin nombre')}" role="button" tabindex="0">
-      <div class="avatar" aria-hidden="true">${esc(initials(s.name))}</div>
+      ${avatarHtml(s.name, s.avatar_url)}
       <div class="grow"><strong>${esc(s.name || 'Sin nombre')}</strong><span class="muted">Ver resultados</span></div>
       <span class="chev">${ICONS.chevron}</span>
     </div>`).join('');
@@ -2029,6 +2059,14 @@ async function renderProfile() {
   showNav('profile');
   root.innerHTML = `
     <div class="top"><h1>Mi perfil</h1></div>
+    <div class="card photo-card">
+      <div id="p-avatar">${avatarHtml(me.name, me.avatar_url, 'xl')}</div>
+      <div class="photo-btns">
+        <label class="secondary filebtn">Elegir foto<input type="file" id="p-photo" accept="image/*" hidden></label>
+        <button type="button" class="link" id="p-photo-del" ${me.avatar_url ? '' : 'hidden'}>Quitar foto</button>
+      </div>
+      <div id="ph-msg" class="msg hidden"></div>
+    </div>
     <form class="card" id="profile-form" novalidate>
       <label>Nombre<input type="text" id="p-name" value="${esc(me.name || '')}" autocomplete="name"></label>
       <label>Sexo
@@ -2045,6 +2083,22 @@ async function renderProfile() {
     </form>
     <button type="button" class="link" id="logout">Cerrar sesión</button>`;
   document.getElementById('logout').addEventListener('click', logout);
+  const savePhoto = async (value) => {
+    const { error } = await db.from('profiles').update({ avatar_url: value }).eq('id', me.id);
+    if (error) return showMessage('ph-msg', friendlyError(error) + ' (¿has ejecutado el archivo foto-perfil.sql en Supabase?)');
+    me = { ...me, avatar_url: value };
+    document.getElementById('p-avatar').innerHTML = avatarHtml(me.name, value, 'xl');
+    document.getElementById('p-photo-del').hidden = !value;
+    showMessage('ph-msg', value ? 'Foto guardada ✓' : 'Foto quitada ✓', 'ok');
+  };
+  document.getElementById('p-photo').addEventListener('change', async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    if (!/^image\//.test(file.type)) return showMessage('ph-msg', 'Elige un archivo de imagen.');
+    try { await savePhoto(await resizeImageFile(file, 192)); } catch (e) { showMessage('ph-msg', e.message || 'No he podido usar esa foto.'); }
+    event.target.value = '';
+  });
+  document.getElementById('p-photo-del').addEventListener('click', () => savePhoto(null));
   document.getElementById('profile-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const name = document.getElementById('p-name').value.trim();
@@ -2061,6 +2115,238 @@ async function renderProfile() {
     me = { ...me, name, sex, body_weight: weight };
     showMessage('p-msg', 'Perfil guardado ✓', 'ok');
   });
+}
+
+
+// ---------- modo social: amigos, rangos y marcas comparadas ----------
+const SOCIAL_MSG = {
+  enviada: 'Solicitud enviada ✓ Tu amigo debe aceptarla.',
+  aceptada: '¡Ya sois amigos! ✓',
+  ya_enviada: 'Ya le enviaste una solicitud. Falta que la acepte.',
+  ya_amigos: 'Ya sois amigos.',
+  es_tu_codigo: 'Ese es tu propio código.',
+  no_existe: 'No encuentro a nadie con ese código. Revísalo.',
+  solo_alumnos: 'El modo social es solo para alumnos.',
+};
+const socialSqlHint = ' (¿has ejecutado el archivo modo-social.sql en Supabase?)';
+
+async function renderSocial() {
+  showNav('social');
+  root.innerHTML = `
+    <div class="top"><h1>Amigos</h1></div>
+    <div class="card code-card">
+      <p class="eyebrow">Tu código de amigo</p>
+      <div class="code" id="my-code">${esc(me.friend_code || '······')}</div>
+      <div class="code-btns"><button type="button" class="secondary" id="code-copy">Copiar</button><button type="button" class="secondary" id="code-share">Compartir</button></div>
+      <p class="muted">Pásaselo a un amigo para que te añada. Tus amigos verán tu nombre, foto, rangos y marcas. No ven tu racha ni cuántos entrenos haces.</p>
+    </div>
+    <form class="card" id="add-form" novalidate>
+      <label>Añadir un amigo<input type="text" id="add-code" maxlength="8" autocapitalize="characters" autocomplete="off" placeholder="Código de tu amigo"></label>
+      <div id="add-msg" class="msg hidden"></div>
+      <button type="submit" class="primary" id="add-btn">Añadir</button>
+    </form>
+    <div id="fr-list" class="stack"><p class="muted">Cargando…</p></div>`;
+  const code = me.friend_code || '';
+  document.getElementById('code-copy').addEventListener('click', async (e) => {
+    if (!code) return showMessage('add-msg', 'Aún no tienes código.' + socialSqlHint);
+    try { await navigator.clipboard.writeText(code); e.target.textContent = 'Copiado ✓'; } catch (err) { e.target.textContent = code; }
+    setTimeout(() => { e.target.textContent = 'Copiar'; }, 1600);
+  });
+  document.getElementById('code-share').addEventListener('click', async () => {
+    if (!code) return;
+    const text = 'Añádeme en la app de entrenos con mi código de amigo: ' + code;
+    try { if (navigator.share) await navigator.share({ text }); else await navigator.clipboard.writeText(text); } catch (err) { /* cancelado */ }
+  });
+  document.getElementById('add-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const val = document.getElementById('add-code').value.trim();
+    if (val.length < 4) return showMessage('add-msg', 'Escribe el código de tu amigo.');
+    const btn = document.getElementById('add-btn');
+    setBusy(btn, true, 'Buscando…');
+    const { data, error } = await db.rpc('send_friend_request', { p_code: val });
+    setBusy(btn, false, 'Añadir');
+    if (error) return showMessage('add-msg', friendlyError(error) + socialSqlHint);
+    showMessage('add-msg', SOCIAL_MSG[data] || 'Hecho.', data === 'enviada' || data === 'aceptada' ? 'ok' : undefined);
+    if (data === 'enviada' || data === 'aceptada') document.getElementById('add-code').value = '';
+    loadFriends();
+  });
+  loadFriends();
+}
+
+async function loadFriends() {
+  const box = document.getElementById('fr-list');
+  if (!box) return;
+  const { data, error } = await db.rpc('my_friendships');
+  if (!document.getElementById('fr-list')) return;
+  if (error) { box.innerHTML = `<div class="msg error">No he podido cargar tus amigos. ${esc(friendlyError(error))}${esc(socialSqlHint)}</div>`; return; }
+  const rows = data || [];
+  const incoming = rows.filter((r) => r.status === 'pending' && r.incoming);
+  const sent = rows.filter((r) => r.status === 'pending' && !r.incoming);
+  const friends = rows.filter((r) => r.status === 'accepted');
+  const row = (r, extra, cls) => `<div class="list-row ${cls || ''}" data-id="${esc(r.id)}">${avatarHtml(r.name, r.avatar_url)}<div class="grow"><strong>${esc(r.name || 'Sin nombre')}</strong>${extra}</div></div>`;
+  box.innerHTML = `
+    ${incoming.length ? `<section><h2 class="sec">Solicitudes recibidas</h2><div class="list">${incoming.map((r) => `<div class="list-row" data-id="${esc(r.id)}">${avatarHtml(r.name, r.avatar_url)}<div class="grow"><strong>${esc(r.name || 'Sin nombre')}</strong><span class="muted">Quiere ser tu amigo</span></div><div class="req-btns"><button type="button" class="chip on" data-act="accept">Aceptar</button><button type="button" class="chip" data-act="decline">Rechazar</button></div></div>`).join('')}</div></section>` : ''}
+    <section><h2 class="sec">Mis amigos${friends.length ? ' · ' + friends.length : ''}</h2>
+      ${friends.length ? `<div class="list">${friends.map((r) => `<div class="list-row friend-row" data-id="${esc(r.id)}" role="button" tabindex="0">${avatarHtml(r.name, r.avatar_url)}<div class="grow"><strong>${esc(r.name || 'Sin nombre')}</strong><span class="muted">Comparar y ver rangos</span></div><span class="chev">${ICONS.chevron}</span></div>`).join('')}</div>`
+        : '<div class="empty"><strong>Aún no tienes amigos</strong><p class="muted">Comparte tu código o escribe el de un amigo arriba. Cuando acepte, podréis comparar rangos y marcas.</p></div>'}
+    </section>
+    ${sent.length ? `<section><h2 class="sec">Solicitudes enviadas</h2><div class="list">${sent.map((r) => `<div class="list-row" data-id="${esc(r.id)}">${avatarHtml(r.name, r.avatar_url)}<div class="grow"><strong>${esc(r.name || 'Sin nombre')}</strong><span class="muted">Esperando respuesta</span></div><button type="button" class="chip" data-act="cancel">Cancelar</button></div>`).join('')}</div></section>` : ''}`;
+  box.onclick = async (event) => {
+    const btn = event.target.closest('[data-act]');
+    const rowEl = event.target.closest('[data-id]');
+    if (!rowEl) return;
+    const id = rowEl.dataset.id;
+    if (btn) {
+      btn.disabled = true;
+      const act = btn.dataset.act;
+      const res = act === 'accept' ? await db.rpc('respond_friend_request', { p_id: id, p_accept: true })
+        : act === 'decline' ? await db.rpc('respond_friend_request', { p_id: id, p_accept: false })
+          : await db.rpc('remove_friendship', { p_id: id });
+      if (res.error) { btn.disabled = false; return showMessage('add-msg', friendlyError(res.error)); }
+      return loadFriends();
+    }
+    const fr = friends.find((r) => r.id === id);
+    if (fr && rowEl.classList.contains('friend-row')) renderFriend(fr);
+  };
+  box.onkeydown = (event) => { if (event.key === 'Enter') { const el = event.target.closest('.friend-row'); const fr = el && friends.find((r) => r.id === el.dataset.id); if (fr) renderFriend(fr); } };
+}
+
+function ranksFromRows(rows, sex) {
+  const factor = sex === 'mujer' ? FEMALE_FACTOR : 1;
+  const best = {};
+  (rows || []).forEach((r) => {
+    if (r.ratio === null || r.ratio === undefined || r.record_type !== 'kg_reps') return;
+    rankGroupsOf({ muscle_group: r.muscle_group, source_id: r.source_id }).forEach((g) => {
+      if (ELITE[g] && (!best[g] || Number(r.ratio) > best[g])) best[g] = Number(r.ratio);
+    });
+  });
+  const out = {};
+  Object.keys(ELITE).forEach((g) => {
+    if (!best[g]) { out[g] = { level: -1, frac: null, progress: 0 }; return; }
+    const frac = best[g] / (ELITE[g] * factor);
+    const level = levelFromFraction(frac);
+    let progress = 1;
+    if (level < 26) {
+      const lo = fractionForLevel(level), hi = fractionForLevel(level + 1);
+      progress = Math.max(0, Math.min(1, (frac - lo) / (hi - lo)));
+    }
+    out[g] = { level, frac, progress };
+  });
+  return out;
+}
+
+const fmtNum = (n) => String(Math.round(Number(n) * 100) / 100).replace('.', ',');
+function markOf(r) {
+  // { val, sub, text } para comparar marcas entre dos personas; null si no hay dato.
+  const t = r.record_type;
+  if (t === 'kg_reps') return r.max_weight > 0 ? { val: Number(r.max_weight), sub: Number(r.reps_at_max_weight || 0), text: fmtNum(r.max_weight) + ' kg' + (r.reps_at_max_weight ? ' × ' + r.reps_at_max_weight : '') } : null;
+  if (t === 'tiempo') return r.max_seconds > 0 ? { val: Number(r.max_seconds), sub: 0, text: r.max_seconds + ' s' } : null;
+  if (t === 'distancia') return r.max_weight > 0 ? { val: Number(r.max_weight), sub: 0, text: fmtNum(r.max_weight) + ' m' } : null;
+  if (t === 'altura') return r.max_weight > 0 ? { val: Number(r.max_weight), sub: 0, text: fmtNum(r.max_weight) + ' cm' } : null;
+  return r.max_reps > 0 ? { val: Number(r.max_reps), sub: 0, text: r.max_reps + ' reps' } : null;
+}
+const cmpMarks = (x, y) => (x.val !== y.val ? (x.val > y.val ? 1 : -1) : x.sub !== y.sub ? (x.sub > y.sub ? 1 : -1) : 0);
+
+function friendRanksHtml(ranks, sex, name) {
+  const ov = overallLevel(ranks);
+  const hero = ov.level >= 0
+    ? `<div class="hero rank-hero"><div class="hero-badge">${levelBadge(ov.level, 76)}</div><div><p class="eyebrow">Nivel general de ${esc(name)}</p><h2 class="hero-title">${esc(levelName(ov.level))}</h2><p class="muted">Media de ${ov.count} ${ov.count === 1 ? 'músculo' : 'músculos'} con datos</p></div></div>`
+    : `<div class="empty"><strong>${esc(name)} aún no tiene nivel</strong><p class="muted">Cuando registre series con kilos y repeticiones aparecerá su rango.</p></div>`;
+  const list = Object.keys(ELITE).map((g) => {
+    const rk = ranks[g];
+    if (rk.level < 0) return `<div class="rank-row"><div class="rank-badge rb-empty"></div><div class="rank-main"><div class="rank-top"><strong>${esc(g)}</strong><span class="muted">Sin datos</span></div><div class="progress"><div style="width:0"></div></div></div></div>`;
+    const color = levelColor(rk.level);
+    return `<div class="rank-row"><div class="rank-badge">${levelBadge(rk.level, 40)}</div><div class="rank-main"><div class="rank-top"><strong>${esc(g)}</strong><span style="color:${color}">${esc(levelName(rk.level))}</span></div><div class="progress"><div style="width:${Math.round(rk.progress * 100)}%;background:${color}"></div></div></div></div>`;
+  }).join('');
+  return `${hero}<div class="card fig-card">${figureSvg(ranks, sex)}</div><section><h2 class="sec">Por músculo</h2><div class="list">${list}</div></section>`;
+}
+
+function versusHtml(my, fr, myName, frName) {
+  const mr = ranksFromRows(my.rows, my.sex), fr2 = ranksFromRows(fr.rows, fr.sex);
+  const mo = overallLevel(mr), fo = overallLevel(fr2);
+  let mw = 0, fw = 0;
+  const muscleRows = Object.keys(ELITE).map((g) => {
+    const a = mr[g], b = fr2[g];
+    if (a.level < 0 && b.level < 0) return '';
+    const w = a.level < 0 ? -1 : b.level < 0 ? 1 : a.level !== b.level ? (a.level > b.level ? 1 : -1) : a.frac === b.frac ? 0 : a.frac > b.frac ? 1 : -1;
+    if (w > 0) mw++; else if (w < 0) fw++;
+    const cell = (rk, win) => rk.level < 0 ? '<div class="vs-cell none">—</div>' : `<div class="vs-cell${win ? ' win' : ''}">${levelBadge(rk.level, 34)}<span style="color:${levelColor(rk.level)}">${esc(levelName(rk.level))}</span></div>`;
+    return `<div class="vs-row">${cell(a, w > 0)}<strong class="vs-mid">${esc(g)}</strong>${cell(b, w < 0)}</div>`;
+  }).join('');
+  const frMap = {};
+  (fr.rows || []).forEach((r) => { frMap[r.exercise_id] = r; });
+  let mm = 0, fm = 0;
+  const marks = [];
+  (my.rows || []).forEach((r) => {
+    const o = frMap[r.exercise_id];
+    if (!o) return;
+    const a = markOf(r), b = markOf(o);
+    if (!a || !b) return;
+    const c = cmpMarks(a, b);
+    if (c > 0) mm++; else if (c < 0) fm++;
+    marks.push({ name: r.name, a, b, c });
+  });
+  marks.sort((x, y) => x.name.localeCompare(y.name, 'es'));
+  const markRow = (m) => `<div class="vs-row mk" data-n="${esc(m.name.toLowerCase())}"><div class="vs-cell${m.c > 0 ? ' win' : ''}"><strong>${esc(m.a.text)}</strong></div><span class="vs-mid">${esc(m.name)}</span><div class="vs-cell${m.c < 0 ? ' win' : ''}"><strong>${esc(m.b.text)}</strong></div></div>`;
+  const overall = (o) => (o.level >= 0 ? `${levelBadge(o.level, 54)}<span style="color:${levelColor(o.level)}">${esc(levelName(o.level))}</span>` : '<span class="muted">Sin nivel</span>');
+  return `
+    <div class="card vs-hero">
+      <div class="vs-side">${avatarHtml(myName, my.avatar_url, 'big')}<strong>Tú</strong>${overall(mo)}</div>
+      <div class="vs-score"><p class="eyebrow">Músculos</p><div class="vs-num"><b class="${mw >= fw ? 'lead' : ''}">${mw}</b><i>–</i><b class="${fw > mw ? 'lead' : ''}">${fw}</b></div><p class="muted">Marcas ${mm} – ${fm}</p></div>
+      <div class="vs-side">${avatarHtml(frName, fr.avatar_url, 'big')}<strong>${esc(frName)}</strong>${overall(fo)}</div>
+    </div>
+    <section><h2 class="sec">Rango por músculo</h2>${muscleRows ? `<div class="vs-table">${muscleRows}</div>` : '<p class="muted">Todavía no hay rangos que comparar.</p>'}</section>
+    <section><h2 class="sec">Mejor marca por ejercicio</h2>
+      ${marks.length ? `<input type="search" id="vs-q" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio"><div class="vs-table" id="vs-marks">${marks.map(markRow).join('')}</div>` : '<p class="muted">Aún no habéis hecho ningún ejercicio en común con marca registrada.</p>'}
+    </section>
+    <p class="muted">Gana quien tiene el nivel más alto en cada músculo o la mejor marca en cada ejercicio (más kilos; si empatan, más repeticiones).</p>`;
+}
+
+function friendMarksHtml(fr) {
+  const items = (fr.rows || []).map((r) => ({ r, m: markOf(r) })).filter((x) => x.m).sort((a, b) => a.r.name.localeCompare(b.r.name, 'es'));
+  if (!items.length) return '<div class="empty"><strong>Sin marcas todavía</strong></div>';
+  return `<input type="search" id="mk-q" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio"><div class="list" id="mk-list">${items.map((x) => `<div class="list-row mk" data-n="${esc(x.r.name.toLowerCase())}"><div class="grow"><strong>${esc(x.r.name)}</strong><span class="muted">${esc(x.r.muscle_group || '')}</span></div><div class="rec">🏆 ${esc(x.m.text)}</div></div>`).join('')}</div>`;
+}
+
+async function renderFriend(f) {
+  hideNav();
+  root.innerHTML = `
+    <div class="top"><h1>${esc(f.name || 'Amigo')}</h1><button type="button" class="back" id="back" aria-label="Volver">←</button></div>
+    <div class="seg"><button type="button" class="on" data-v="vs">Versus</button><button type="button" data-v="ranks">Sus rangos</button><button type="button" data-v="marks">Sus marcas</button></div>
+    <div id="fv" class="stack"><p class="muted">Cargando…</p></div>
+    <button type="button" class="link" id="unfriend">Quitar amigo</button>`;
+  document.getElementById('back').addEventListener('click', renderSocial);
+  const un = document.getElementById('unfriend');
+  let armed = null;
+  un.addEventListener('click', async () => {
+    if (!armed) { un.textContent = '¿Seguro? Pulsa otra vez para quitarlo'; armed = setTimeout(() => { armed = null; un.textContent = 'Quitar amigo'; }, 4000); return; }
+    clearTimeout(armed);
+    const { error } = await db.rpc('remove_friendship', { p_id: f.id });
+    if (error) { un.textContent = 'No he podido: ' + friendlyError(error); return; }
+    renderSocial();
+  });
+  const box = document.getElementById('fv');
+  const [a, b] = await Promise.all([db.rpc('athlete_summary', { p_target: me.id }), db.rpc('athlete_summary', { p_target: f.other_id })]);
+  if (!document.getElementById('fv')) return;
+  if (a.error || b.error) { box.innerHTML = `<div class="msg error">No he podido cargar la comparación. ${esc(friendlyError(a.error || b.error))}${esc(socialSqlHint)}</div>`; return; }
+  const my = a.data || { rows: [] }, fr = b.data || { rows: [] };
+  const frName = fr.name || f.name || 'Tu amigo';
+  const views = {
+    vs: () => versusHtml(my, fr, me.name, frName),
+    ranks: () => friendRanksHtml(ranksFromRows(fr.rows, fr.sex), fr.sex, frName),
+    marks: () => friendMarksHtml(fr),
+  };
+  const show = (v) => {
+    box.innerHTML = views[v]();
+    const q = box.querySelector('#vs-q, #mk-q');
+    if (q) q.addEventListener('input', () => { const t = q.value.trim().toLowerCase(); box.querySelectorAll('.mk').forEach((el) => { el.hidden = !!t && !el.dataset.n.includes(t); }); });
+  };
+  root.querySelector('.seg').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-v]'); if (!btn) return;
+    root.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === btn));
+    show(btn.dataset.v);
+  });
+  show('vs');
 }
 
 // ---------- resultados (entrenador) ----------

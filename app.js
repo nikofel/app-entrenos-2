@@ -272,7 +272,7 @@ async function renderHome(user) {
     return;
   }
   me = profile;
-  showNav('home');
+  if (profile.role === 'director') hideNav(); else showNav('home');
 
   const isCoach = profile.role === 'coach';
   root.innerHTML = `
@@ -289,7 +289,8 @@ async function renderHome(user) {
   `;
   document.getElementById('logout').addEventListener('click', logout);
 
-  if (isCoach) await renderCoach(profile);
+  if (profile.role === 'director') { hideNav(); await renderDirector(profile); }
+  else if (isCoach) await renderCoach(profile);
   else renderStudent(profile);
 }
 
@@ -348,7 +349,9 @@ async function renderCoach(profile) {
       <div class="code" id="coach-code">${esc(profile.id)}</div>
       <button type="button" class="secondary" id="copy">Copiar código</button>
     </details>
+    <div id="gym-box"></div>
   `;
+  loadGymBox();
 
   document.getElementById('new-plan').addEventListener('click', () => { draft = null; renderPlanEditor(); });
   loadCoachOverview();
@@ -1487,7 +1490,7 @@ function formatSet(type, s) {
 async function fetchAllLogs(studentId) {
   const data = await pageAll(() => db
     .from('set_logs')
-    .select('performed_on, set_number, weight, reps, seconds, plan_exercises(exercise_id, exercises(id, name, record_type, source_id, muscle_group, other_muscles))')
+    .select('performed_on, set_number, weight, reps, seconds, plan_exercises(exercise_id, method, exercises(id, name, record_type, source_id, muscle_group, other_muscles, extra_load))')
     .eq('student_id', studentId)
     .order('performed_on', { ascending: false })
     .order('id'));
@@ -1572,9 +1575,11 @@ function workedBlock(by) {
 async function renderHistory() {
   showNav('history');
   root.innerHTML = `<div class="top"><h1>Historial</h1></div>
+    <button type="button" class="secondary" id="h-report">📄 Informe mensual en PDF</button>
     <div class="seg"><button type="button" class="on" data-v="ex">Por ejercicio</button><button type="button" data-v="day">Por fecha</button></div>
     <input type="search" id="h-q" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio">
     <div id="h-list" class="stack"><p class="muted">Cargando…</p></div>`;
+  document.getElementById('h-report').addEventListener('click', () => openReportSheet(me.id, me.name || 'Alumno'));
   let all;
   try { all = await fetchAllLogs(me.id); } catch (error) {
     document.getElementById('h-list').innerHTML = `<div class="msg error">No he podido cargar tu historial. ${esc(friendlyError(error))}</div>`; return;
@@ -2522,6 +2527,443 @@ async function renderFriend(f) {
   show('vs');
 }
 
+
+// ---------- informe mensual en PDF ----------
+const MONTHS_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+function reportMonths(n) {
+  const out = []; const d = new Date(); d.setDate(1);
+  for (let i = 0; i < n; i++) {
+    out.push({ value: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'), label: MONTHS_ES[d.getMonth()] + ' ' + d.getFullYear() });
+    d.setMonth(d.getMonth() - 1);
+  }
+  return out;
+}
+async function loadJsPdf() {
+  if (window.jspdf && window.jspdf.jsPDF) return window.jspdf.jsPDF;
+  await new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('No he podido cargar el generador de PDF. Comprueba tu conexión e inténtalo otra vez.'));
+    document.head.appendChild(s);
+  });
+  return window.jspdf.jsPDF;
+}
+function svgToPng(svg, w, h, scale) {
+  return new Promise((resolve, reject) => {
+    const s = svg.replace(/<svg /, `<svg xmlns="http://www.w3.org/2000/svg" `).replace(/(<svg [^>]*?) width="[^"]*"/, '$1').replace(/(<svg [^>]*?) height="[^"]*"/, '$1').replace(/<svg /, `<svg width="${w}" height="${h}" `);
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      resolve(c.toDataURL('image/png'));
+    };
+    img.onerror = () => reject(new Error('No he podido dibujar el escudo o el muñeco.'));
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s);
+  });
+}
+const pdfTxt = (s) => String(s == null ? '' : s).replace(/[^\x20-\xFF]/g, '').trim();
+const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+
+async function gatherReport(studentId, ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const start = ym + '-01';
+  const last = new Date(y, m, 0).getDate();
+  const end = ym + '-' + String(last).padStart(2, '0');
+  let prof = me && me.id === studentId ? me : null;
+  if (!prof) {
+    const r = await db.from('profiles').select('id, name, sex, body_weight').eq('id', studentId).maybeSingle();
+    if (r.error) throw r.error;
+    prof = r.data || {};
+  }
+  const logs = await fetchAllLogs(studentId);
+  const inP = logs.filter((l) => l.performed_on >= start && l.performed_on <= end);
+  const dates = [...new Set(inP.map((l) => l.performed_on))].sort();
+  let vol = 0;
+  inP.forEach((l) => { const t = l.plan_exercises.exercises.record_type; if (t === 'kg_reps' && l.weight > 0 && l.reps > 0) vol += l.weight * l.reps; });
+  let sessions = [];
+  try {
+    const sr = await db.from('workout_sessions').select('performed_on, duration_seconds').eq('student_id', studentId).gte('performed_on', start).lte('performed_on', end);
+    if (!sr.error) sessions = sr.data || [];
+  } catch (e) { /* sin sesiones */ }
+  const allDates = [...new Set(logs.map((l) => l.performed_on))].filter((d) => d <= end);
+  const today = localDate();
+  const st = computeStreak(allDates, end < today ? end : today);
+  const bw = Number(prof.body_weight) || 0;
+  const ranksNow = computeRanks(logs.filter((l) => l.performed_on <= end), bw, prof.sex);
+  const ranksPrev = computeRanks(logs.filter((l) => l.performed_on < start), bw, prof.sex);
+  // récords del mes (más kilos que nunca antes de ese mes)
+  const bestBefore = {}, bestIn = {};
+  logs.forEach((l) => {
+    const ex = l.plan_exercises.exercises;
+    if (ex.record_type !== 'kg_reps' || !(l.weight > 0)) return;
+    if (l.performed_on < start) bestBefore[ex.id] = Math.max(bestBefore[ex.id] || 0, l.weight);
+    else if (l.performed_on <= end) bestIn[ex.id] = Math.max(bestIn[ex.id] || 0, l.weight);
+  });
+  const names = {}; logs.forEach((l) => { names[l.plan_exercises.exercises.id] = l.plan_exercises.exercises.name; });
+  const prs = Object.keys(bestIn).filter((id) => bestBefore[id] && bestIn[id] > bestBefore[id]).map((id) => ({ name: names[id], before: bestBefore[id], now: bestIn[id] })).sort((p, q) => (q.now - q.before) / q.before - (p.now - p.before) / p.before);
+  const cnt = {}; inP.forEach((l) => { const n = l.plan_exercises.exercises.name; cnt[n] = (cnt[n] || 0) + 1; });
+  const top = Object.entries(cnt).sort((p, q) => q[1] - p[1]).slice(0, 6);
+  return { prof, ym, y, m, last, dates, sets: inP.length, vol, sessions, st, ranksNow, ranksPrev, prs, top };
+}
+
+async function buildReportPdf(studentId, studentName, ym) {
+  const [JsPDF, R] = await Promise.all([loadJsPdf(), gatherReport(studentId, ym)]);
+  const name = pdfTxt(R.prof.name || studentName || 'Alumno');
+  const doc = new JsPDF({ unit: 'mm', format: 'a4' });
+  const W = 210, M = 14, INK = '#0A0D12', LIME = '#C8FF3D', GREY = '#5B6575';
+  let y = 0;
+  const monthLabel = MONTHS_ES[R.m - 1] + ' ' + R.y;
+  const header = (small) => {
+    doc.setFillColor(INK); doc.rect(0, 0, W, small ? 16 : 40, 'F');
+    doc.setFillColor(LIME); doc.rect(0, small ? 16 : 40, W, 1.4, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setTextColor(LIME);
+    if (small) { doc.setFontSize(9); doc.text('INFORME MENSUAL · ' + pdfTxt(name).toUpperCase() + ' · ' + monthLabel.toUpperCase(), M, 10); return; }
+    doc.setFontSize(9); doc.text('INFORME MENSUAL DE ENTRENO', M, 13);
+    doc.setTextColor('#FFFFFF'); doc.setFontSize(25); doc.text(name, M, 26);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(12); doc.setTextColor('#B8C0CF'); doc.text(monthLabel, M, 34);
+  };
+  const ensure = (h) => { if (y + h > 282) { doc.addPage(); header(true); y = 26; } };
+  const title = (t) => { ensure(14); doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5); doc.setTextColor(INK); doc.text(t, M, y); doc.setFillColor(LIME); doc.rect(M, y + 1.6, 12, 1, 'F'); y += 8; };
+  header(false); y = 52;
+
+  // cifras
+  const fmt = (n, d) => String(Math.round(n * Math.pow(10, d)) / Math.pow(10, d)).replace('.', ',');
+  const avgDur = R.sessions.length ? R.sessions.reduce((s, x) => s + x.duration_seconds, 0) / R.sessions.length : 0;
+  const stats = [
+    [String(R.dates.length), 'días entrenados'],
+    [String(R.sets), 'series registradas'],
+    [R.vol >= 1000 ? fmt(R.vol / 1000, 1) + ' t' : fmt(R.vol, 0) + ' kg', 'volumen total'],
+    [avgDur ? Math.round(avgDur / 60) + ' min' : String(R.st.current), avgDur ? 'duración media' : 'racha (días)'],
+  ];
+  const bw4 = (W - 2 * M - 9) / 4;
+  stats.forEach((s, i) => {
+    const x = M + i * (bw4 + 3);
+    doc.setFillColor('#F1F4F9'); doc.roundedRect(x, y, bw4, 22, 3, 3, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(19); doc.setTextColor(INK); doc.text(pdfTxt(s[0]), x + bw4 / 2, y + 11, { align: 'center' });
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(GREY); doc.text(s[1], x + bw4 / 2, y + 17.5, { align: 'center' });
+  });
+  y += 30;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(GREY);
+  doc.text(`Racha actual: ${R.st.current} ${R.st.current === 1 ? 'día' : 'días'}  ·  Mejor racha: ${R.st.best} ${R.st.best === 1 ? 'día' : 'días'}`, M, y); y += 10;
+
+  // nivel + muñeco
+  title('Nivel y rangos por músculo');
+  const ov = overallLevel(R.ranksNow);
+  const ovPrev = overallLevel(R.ranksPrev);
+  const figTop = y;
+  const groups = Object.keys(ELITE);
+  if (ov.level >= 0) {
+    const png = await svgToPng(levelBadge(ov.level, 80), 20, 23.3, 6);
+    doc.addImage(png, 'PNG', M, y - 2, 18, 21);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.setTextColor(...hexRgb(levelColor(ov.level)).map((v) => Math.round(v * 0.72)));
+    doc.text(levelName(ov.level), M + 22, y + 6);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(GREY);
+    const diff = ovPrev.level >= 0 && ov.level > ovPrev.level ? `Sube desde ${levelName(ovPrev.level)} respecto al mes anterior` : `Media de ${ov.count} músculos con datos`;
+    doc.text(pdfTxt(diff), M + 22, y + 12);
+    y += 24;
+  } else { doc.setFontSize(10); doc.setTextColor(GREY); doc.text('Todavía no hay series con kilos y repeticiones para calcular el nivel.', M, y + 4); y += 10; }
+  const tableTop = y;
+  for (const g of groups) {
+    const rk = R.ranksNow[g]; const pv = R.ranksPrev[g];
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(INK); doc.text(pdfTxt(g), M, y + 4);
+    if (rk.level >= 0) {
+      const png = await svgToPng(levelBadge(rk.level, 40), 6.4, 7.5, 8);
+      doc.addImage(png, 'PNG', M + 52, y - 0.6, 5.4, 6.3);
+      doc.setFont('helvetica', 'bold'); doc.setTextColor(...hexRgb(levelColor(rk.level)).map((v) => Math.round(v * 0.72))); doc.text(levelName(rk.level), M + 59, y + 4);
+      if (pv.level >= 0 && rk.level > pv.level) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor('#2E8B3D'); doc.text('sube de ' + levelName(pv.level), M + 82, y + 4); }
+      else if (pv.level < 0) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor('#2E8B3D'); doc.text('nuevo', M + 82, y + 4); }
+    } else { doc.setFont('helvetica', 'normal'); doc.setTextColor('#9AA1AD'); doc.text('sin datos', M + 59, y + 4); }
+    doc.setDrawColor('#E3E7EE'); doc.setLineWidth(0.2); doc.line(M, y + 6.2, M + 112, y + 6.2);
+    y += 6.6;
+  }
+  try {
+    const fig = figureSvg(R.ranksNow, R.prof.sex).match(/<svg[\s\S]*?<\/svg>/)[0];
+    const vb = fig.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
+    const fw = 70, fh = fw * Number(vb[2]) / Number(vb[1]);
+    doc.addImage(await svgToPng(fig, fw, fh, 6), 'PNG', W - M - fw, figTop + 2, fw, fh);
+    doc.setFontSize(7.5); doc.setTextColor(GREY); doc.text('Delante', W - M - fw * 0.75, figTop + fh + 6, { align: 'center' }); doc.text('Detrás', W - M - fw * 0.25, figTop + fh + 6, { align: 'center' });
+  } catch (e) { /* sin muñeco */ }
+  y = Math.max(y, tableTop) + 8;
+
+  // récords
+  title('Récords del mes');
+  doc.setFontSize(10);
+  if (!R.prs.length) { doc.setFont('helvetica', 'normal'); doc.setTextColor(GREY); doc.text('Este mes no hay récords de peso nuevos. ¡A por el siguiente!', M, y); y += 9; }
+  R.prs.slice(0, 10).forEach((p) => {
+    ensure(7); doc.setFont('helvetica', 'normal'); doc.setTextColor(INK); doc.text(pdfTxt(p.name).slice(0, 52), M, y);
+    doc.setFont('helvetica', 'bold'); doc.setTextColor('#2E8B3D'); doc.text(`${fmt(p.before, 2)} kg  >  ${fmt(p.now, 2)} kg`, W - M, y, { align: 'right' });
+    y += 6.5;
+  });
+  y += 4;
+
+  // más trabajados
+  if (R.top.length) {
+    ensure(16 + R.top.length * 7);
+    title('Ejercicios más trabajados');
+    const mx = R.top[0][1];
+    R.top.forEach(([n, c]) => {
+      ensure(8); doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(INK); doc.text(pdfTxt(n).slice(0, 44), M, y);
+      doc.setFillColor('#E8ECF3'); doc.roundedRect(M + 86, y - 3.4, 70, 4.2, 1.5, 1.5, 'F');
+      doc.setFillColor(LIME); doc.roundedRect(M + 86, y - 3.4, Math.max(3, 70 * c / mx), 4.2, 1.5, 1.5, 'F');
+      doc.setTextColor(GREY); doc.text(c + (c === 1 ? ' serie' : ' series'), W - M, y, { align: 'right' });
+      y += 7;
+    });
+    y += 4;
+  }
+
+  // calendario del mes
+  ensure(64); title('Constancia');
+  const cw = (W - 2 * M) / 7;
+  ['L', 'M', 'X', 'J', 'V', 'S', 'D'].forEach((l, i) => { doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(GREY); doc.text(l, M + i * cw + cw / 2, y, { align: 'center' }); });
+  y += 5;
+  const trained = new Set(R.dates);
+  const first = (new Date(R.y, R.m - 1, 1).getDay() + 6) % 7;
+  for (let d = 1; d <= R.last; d++) {
+    const idx = first + d - 1; const col = idx % 7; const row = Math.floor(idx / 7);
+    const cx = M + col * cw + cw / 2, cy = y + row * 9 + 3;
+    const key = R.ym + '-' + String(d).padStart(2, '0');
+    if (trained.has(key)) { doc.setFillColor(LIME); doc.circle(cx, cy, 3.6, 'F'); doc.setTextColor(INK); doc.setFont('helvetica', 'bold'); }
+    else { doc.setTextColor('#9AA1AD'); doc.setFont('helvetica', 'normal'); }
+    doc.setFontSize(9); doc.text(String(d), cx, cy + 1.2, { align: 'center' });
+  }
+  y += (Math.floor((first + R.last - 1) / 7) + 1) * 9 + 4;
+
+  // pie
+  const pages = doc.getNumberOfPages();
+  for (let p = 1; p <= pages; p++) {
+    doc.setPage(p); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor('#9AA1AD');
+    doc.text('Generado el ' + new Date().toLocaleDateString('es-ES') + '  ·  Los niveles son estimaciones a partir de tus series.', M, 290);
+    doc.text('Página ' + p + ' de ' + pages, W - M, 290, { align: 'right' });
+  }
+  const blob = doc.output('blob');
+  const safe = (name || 'alumno').replace(/[^A-Za-zÀ-ÿ0-9 ._-]/g, '').trim().replace(/\s+/g, ' ') || 'alumno';
+  return { blob, filename: 'Informe ' + safe + ' ' + ym + '.pdf', empty: !R.sets };
+}
+
+function openReportSheet(studentId, studentName) {
+  closeSheet();
+  const bg = document.createElement('div');
+  bg.id = 'sheet'; bg.className = 'sheet-bg';
+  bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><button type="button" class="sheet-x" aria-label="Cerrar">✕</button>
+    <h2 class="sheet-title">Informe mensual en PDF</h2>
+    <p class="muted">${esc(studentName)} · resumen de entrenos, récords, rangos y constancia del mes.</p>
+    <label>Mes<select id="rep-month">${reportMonths(8).map((o) => `<option value="${o.value}">${esc(o.label)}</option>`).join('')}</select></label>
+    <div id="rep-msg" class="msg hidden"></div>
+    <button type="button" class="primary big" id="rep-go">Generar informe</button>
+    <div id="rep-out"></div></div>`;
+  document.body.appendChild(bg);
+  document.body.classList.add('sheet-open');
+  bg.addEventListener('click', (e) => { if (e.target === bg || e.target.closest('.sheet-x')) closeSheet(); });
+  const go = bg.querySelector('#rep-go');
+  let url = null;
+  go.addEventListener('click', async () => {
+    const out = bg.querySelector('#rep-out'); out.innerHTML = '';
+    setBusy(go, true, 'Generando…');
+    try {
+      const res = await buildReportPdf(studentId, studentName, bg.querySelector('#rep-month').value);
+      if (res.empty) { showMessage('rep-msg', 'No hay series registradas en ese mes. Elige otro mes.'); return; }
+      if (url) URL.revokeObjectURL(url);
+      url = URL.createObjectURL(res.blob);
+      out.innerHTML = `<div class="card rep-ready"><strong>Informe listo ✓</strong><p class="muted">${esc(res.filename)}</p>
+        <button type="button" class="primary" id="rep-share">Compartir o guardar</button>
+        <a class="secondary linkbtn" id="rep-open" href="${url}" target="_blank" rel="noopener">Abrir</a></div>`;
+      out.querySelector('#rep-share').addEventListener('click', async () => {
+        const file = new File([res.blob], res.filename, { type: 'application/pdf' });
+        try {
+          if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: res.filename }); return; }
+        } catch (e) { if (e && e.name === 'AbortError') return; }
+        const a = document.createElement('a'); a.href = url; a.download = res.filename; document.body.appendChild(a); a.click(); a.remove();
+      });
+    } catch (e) {
+      showMessage('rep-msg', friendlyError(e));
+    } finally { setBusy(go, false, 'Generar informe'); }
+  });
+}
+
+
+// ---------- gimnasios: entrenador y director/a ----------
+const gymSqlHint = ' (¿has ejecutado el archivo gimnasios.sql en Supabase?)';
+const GYM_MSG = { no_existe: 'No encuentro ningún gimnasio con ese código. Revísalo.', solo_entrenadores: 'Solo los entrenadores pueden unirse a un gimnasio.' };
+async function loadGymBox() {
+  const box = document.getElementById('gym-box');
+  if (!box) return;
+  const { data, error } = await db.rpc('my_gym');
+  if (!document.getElementById('gym-box') || error) return; // si aún no está instalado, no se muestra nada
+  if (data) {
+    box.innerHTML = `<div class="card"><p class="eyebrow">Mi gimnasio</p><strong class="gym-name">${esc(data.name)}</strong><p class="muted">La dirección del gimnasio ve cuántos días entrenan tus alumnos y sus récords. No ve sus series, sus pesos ni sus datos corporales.</p><button type="button" class="link" id="gym-leave">Salir del gimnasio</button></div>`;
+    const lv = document.getElementById('gym-leave');
+    let armed = null;
+    lv.addEventListener('click', async () => {
+      if (!armed) { lv.textContent = '¿Seguro? Pulsa otra vez para salir'; armed = setTimeout(() => { armed = null; lv.textContent = 'Salir del gimnasio'; }, 4000); return; }
+      clearTimeout(armed);
+      const r = await db.rpc('leave_gym');
+      if (r.error) { lv.textContent = 'No he podido: ' + friendlyError(r.error); return; }
+      loadGymBox();
+    });
+    return;
+  }
+  box.innerHTML = `<details class="card invite"><summary>Unirme a un gimnasio</summary>
+    <p class="muted">Pídele a la dirección de tu gimnasio su código de 6 letras y escríbelo aquí.</p>
+    <form id="gym-form" novalidate><input type="text" id="gym-code-in" maxlength="8" autocapitalize="characters" autocomplete="off" placeholder="Código del gimnasio"><div id="gym-msg" class="msg hidden"></div><button type="submit" class="primary" id="gym-go">Unirme</button></form></details>`;
+  document.getElementById('gym-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const v = document.getElementById('gym-code-in').value.trim();
+    if (v.length < 4) return showMessage('gym-msg', 'Escribe el código del gimnasio.');
+    const btn = document.getElementById('gym-go'); setBusy(btn, true, 'Uniendo…');
+    const r = await db.rpc('join_gym', { p_code: v });
+    setBusy(btn, false, 'Unirme');
+    if (r.error) return showMessage('gym-msg', friendlyError(r.error) + gymSqlHint);
+    if (r.data !== 'ok') return showMessage('gym-msg', GYM_MSG[r.data] || 'No he podido unirte.');
+    loadGymBox();
+  });
+}
+
+function directorMetrics(data, ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const dim = new Date(y, m, 0).getDate();
+  const today = localDate();
+  const isCur = ym === today.slice(0, 7);
+  const elapsed = isCur ? Number(today.slice(8, 10)) : dim;
+  const target = Math.max(1, Math.ceil(elapsed / 7 * 2));
+  const refDay = isCur ? today : ym + '-' + String(dim).padStart(2, '0');
+  const coaches = (data.coaches || []).map((c) => {
+    const students = (c.students || []).map((s) => {
+      const days = (s.dates || []).length;
+      const idle = s.last ? dayNum(refDay) - dayNum(s.last) >= 7 : true;
+      return { ...s, days, constant: days >= target, active: days > 0, idle };
+    });
+    const n = students.length;
+    const sum = (f) => students.reduce((t, s) => t + f(s), 0);
+    return { ...c, students, n, active: sum((s) => (s.active ? 1 : 0)), constant: sum((s) => (s.constant ? 1 : 0)), idle: sum((s) => (s.idle ? 1 : 0)),
+      avg: n ? sum((s) => s.days) / n : 0, prs: sum((s) => Number(s.prs || 0)), pct: n ? Math.round(sum((s) => (s.constant ? 1 : 0)) / n * 100) : 0 };
+  }).sort((p, q) => q.pct - p.pct || q.avg - p.avg);
+  const all = coaches.flatMap((c) => c.students);
+  const N = all.length;
+  return { coaches, target, N, active: all.filter((s) => s.active).length, constant: all.filter((s) => s.constant).length, idle: all.filter((s) => s.idle).length,
+    avg: N ? all.reduce((t, s) => t + s.days, 0) / N : 0, prs: all.reduce((t, s) => t + Number(s.prs || 0), 0) };
+}
+
+async function renderDirector(profile) {
+  const body = document.getElementById('body');
+  const months = reportMonths(7);
+  body.innerHTML = `
+    <div class="card code-card" id="gym-card"><p class="eyebrow">Tu gimnasio</p><strong class="gym-name" id="gym-name">…</strong>
+      <p class="muted">Código para que los entrenadores se unan:</p><div class="code" id="gym-code">······</div>
+      <button type="button" class="secondary" id="gym-copy">Copiar código</button></div>
+    <label>Periodo<select id="dir-month">${months.map((o) => `<option value="${o.value}">${esc(o.label)}</option>`).join('')}</select></label>
+    <div id="dir-msg" class="msg hidden"></div>
+    <div id="dir-out" class="stack"><p class="muted">Cargando…</p></div>`;
+  let current = null;
+  const load = async () => {
+    const ym = document.getElementById('dir-month').value;
+    const out = document.getElementById('dir-out'); out.innerHTML = '<p class="muted">Cargando…</p>';
+    const [y, m] = ym.split('-').map(Number);
+    const to = ym + '-' + String(new Date(y, m, 0).getDate()).padStart(2, '0');
+    const { data, error } = await db.rpc('director_overview', { p_from: ym + '-01', p_to: to });
+    if (!document.getElementById('dir-out')) return;
+    if (error) { out.innerHTML = `<div class="msg error">No he podido cargar el panel. ${esc(friendlyError(error))}${esc(gymSqlHint)}</div>`; return; }
+    document.getElementById('gym-name').textContent = data.gym.name;
+    document.getElementById('gym-code').textContent = data.gym.code;
+    const M = directorMetrics(data, ym);
+    current = { M, ym, name: data.gym.name };
+    if (!M.coaches.length) { out.innerHTML = '<div class="empty"><strong>Aún no hay entrenadores</strong><p class="muted">Pásales el código de arriba. Lo escriben en su pantalla de inicio, en «Unirme a un gimnasio».</p></div>'; return; }
+    const pctAll = M.N ? Math.round(M.constant / M.N * 100) : 0;
+    out.innerHTML = `
+      <div class="tiles four">
+        <div class="tile"><b>${M.coaches.length}</b><span>Entrenadores</span></div>
+        <div class="tile"><b>${M.N}</b><span>Alumnos</span></div>
+        <div class="tile good"><b>${pctAll}<small>%</small></b><span>Constantes</span></div>
+        <div class="tile"><b>${fmtNum(M.avg)}</b><span>Días/alumno</span></div>
+      </div>
+      <p class="muted">Constante = al menos 2 días de entreno por semana (${M.target} ${M.target === 1 ? 'día' : 'días'} en este periodo). ${M.idle} ${M.idle === 1 ? 'alumno lleva' : 'alumnos llevan'} 7 días o más sin entrenar.</p>
+      <section><h2 class="sec">Constancia por entrenador</h2>
+        ${M.coaches.map((c) => `<details class="ex"><summary>${avatarHtml(c.name, c.avatar_url)}<span class="ex-name">${esc(c.name || 'Entrenador')}</span><span class="pill pct">${c.pct}%</span></summary>
+          <div class="ex-body">
+            <div class="mini-stats"><span><b>${c.n}</b> alumnos</span><span><b>${c.active}</b> activos</span><span><b>${fmtNum(c.avg)}</b> días de media</span><span><b>${c.prs}</b> récords</span><span><b>${c.idle}</b> parados 7+ días</span></div>
+            ${c.students.length ? `<div class="list">${[...c.students].sort((p, q) => q.days - p.days).map((s) => `<div class="list-row">${avatarHtml(s.name, s.avatar_url)}<div class="grow"><strong>${esc(s.name || 'Sin nombre')}</strong><span class="muted">${s.last ? 'Último entreno ' + esc(shortDate(s.last)) : 'Aún sin entrenos'}</span></div><span class="pill ${s.constant ? 'ok' : s.idle ? 'bad' : ''}">${s.days} ${s.days === 1 ? 'día' : 'días'}</span></div>`).join('')}</div>` : '<p class="muted">Todavía no tiene alumnos.</p>'}
+          </div></details>`).join('')}
+      </section>
+      <button type="button" class="primary" id="dir-pdf">📄 Informe de constancia en PDF</button>
+      <div id="dir-pdf-out"></div>`;
+    document.getElementById('dir-pdf').addEventListener('click', async (e) => {
+      const btn = e.currentTarget; setBusy(btn, true, 'Generando…');
+      const o = document.getElementById('dir-pdf-out'); o.innerHTML = '';
+      try {
+        const res = await buildGymReportPdf(current);
+        const url = URL.createObjectURL(res.blob);
+        o.innerHTML = `<div class="card rep-ready"><strong>Informe listo ✓</strong><p class="muted">${esc(res.filename)}</p><button type="button" class="primary" id="g-share">Compartir o guardar</button><a class="secondary linkbtn" href="${url}" target="_blank" rel="noopener">Abrir</a></div>`;
+        o.querySelector('#g-share').addEventListener('click', async () => {
+          const file = new File([res.blob], res.filename, { type: 'application/pdf' });
+          try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: res.filename }); return; } } catch (err) { if (err && err.name === 'AbortError') return; }
+          const a = document.createElement('a'); a.href = url; a.download = res.filename; document.body.appendChild(a); a.click(); a.remove();
+        });
+      } catch (err) { showMessage('dir-msg', friendlyError(err)); } finally { setBusy(btn, false, '📄 Informe de constancia en PDF'); }
+    });
+  };
+  document.getElementById('dir-month').addEventListener('change', load);
+  document.getElementById('gym-copy').addEventListener('click', async (e) => {
+    const c = document.getElementById('gym-code').textContent;
+    try { await navigator.clipboard.writeText(c); e.target.textContent = 'Copiado ✓'; } catch (err) { e.target.textContent = c; }
+    setTimeout(() => { e.target.textContent = 'Copiar código'; }, 1600);
+  });
+  load();
+}
+
+async function buildGymReportPdf(cur) {
+  const JsPDF = await loadJsPdf();
+  const { M, ym, name } = cur;
+  const [yy, mm] = ym.split('-').map(Number);
+  const label = MONTHS_ES[mm - 1] + ' ' + yy;
+  const doc = new JsPDF({ unit: 'mm', format: 'a4' });
+  const W = 210, MG = 14, INK = '#0A0D12', LIME = '#C8FF3D', GREY = '#5B6575';
+  let y = 0;
+  const header = (small) => {
+    doc.setFillColor(INK); doc.rect(0, 0, W, small ? 16 : 38, 'F'); doc.setFillColor(LIME); doc.rect(0, small ? 16 : 38, W, 1.4, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setTextColor(LIME);
+    if (small) { doc.setFontSize(9); doc.text(('INFORME DE CONSTANCIA · ' + pdfTxt(name) + ' · ' + label).toUpperCase(), MG, 10); return; }
+    doc.setFontSize(9); doc.text('INFORME DE CONSTANCIA', MG, 13);
+    doc.setTextColor('#FFFFFF'); doc.setFontSize(23); doc.text(pdfTxt(name), MG, 25);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(12); doc.setTextColor('#B8C0CF'); doc.text(label, MG, 33);
+  };
+  const ensure = (h) => { if (y + h > 282) { doc.addPage(); header(true); y = 26; } };
+  header(false); y = 50;
+  const f1 = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
+  const pctAll = M.N ? Math.round(M.constant / M.N * 100) : 0;
+  const tiles = [[String(M.coaches.length), 'entrenadores'], [String(M.N), 'alumnos'], [pctAll + '%', 'alumnos constantes'], [f1(M.avg), 'días por alumno']];
+  const bw4 = (W - 2 * MG - 9) / 4;
+  tiles.forEach((t, i) => { const x = MG + i * (bw4 + 3); doc.setFillColor('#F1F4F9'); doc.roundedRect(x, y, bw4, 22, 3, 3, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(19); doc.setTextColor(INK); doc.text(t[0], x + bw4 / 2, y + 11, { align: 'center' }); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(GREY); doc.text(t[1], x + bw4 / 2, y + 17.5, { align: 'center' }); });
+  y += 28;
+  doc.setFontSize(9); doc.setTextColor(GREY);
+  doc.text(doc.splitTextToSize(`Constante = al menos 2 días de entreno por semana (${M.target} ${M.target === 1 ? 'día' : 'días'} en este periodo). Parados = 7 días o más sin entrenar: ${M.idle}.`, W - 2 * MG), MG, y); y += 11;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5); doc.setTextColor(INK); doc.text('Constancia por entrenador', MG, y); doc.setFillColor(LIME); doc.rect(MG, y + 1.6, 12, 1, 'F'); y += 9;
+  const cols = [['Entrenador', MG], ['Alumnos', 88], ['Activos', 108], ['Constantes', 128], ['Días/alumno', 152], ['Récords', 176]];
+  doc.setFillColor('#F1F4F9'); doc.rect(MG, y - 4.5, W - 2 * MG, 7, 'F'); doc.setFontSize(8.5); doc.setTextColor(GREY);
+  cols.forEach(([t, x]) => doc.text(t, x, y));
+  y += 7;
+  M.coaches.forEach((c) => {
+    ensure(8); doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(INK);
+    doc.text(pdfTxt(c.name).slice(0, 34), MG, y); doc.text(String(c.n), 88, y); doc.text(String(c.active), 108, y);
+    doc.setFont('helvetica', 'bold'); doc.text(c.pct + '%  (' + c.constant + ')', 128, y); doc.setFont('helvetica', 'normal');
+    doc.text(f1(c.avg), 152, y); doc.text(String(c.prs), 176, y);
+    doc.setDrawColor('#E3E7EE'); doc.setLineWidth(0.2); doc.line(MG, y + 2.4, W - MG, y + 2.4); y += 7;
+  });
+  y += 6;
+  M.coaches.forEach((c) => {
+    ensure(20); doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(INK); doc.text(pdfTxt(c.name) + '  ·  ' + c.pct + '% constantes', MG, y); y += 6;
+    [...c.students].sort((p, q) => q.days - p.days).forEach((s) => {
+      ensure(6.5); doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(INK); doc.text(pdfTxt(s.name || 'Sin nombre').slice(0, 40), MG + 3, y);
+      doc.setTextColor(GREY); doc.text(s.days + (s.days === 1 ? ' día' : ' días') + (s.constant ? '  ·  constante' : s.idle ? '  ·  parado' : ''), 100, y);
+      doc.text(s.last ? 'último: ' + s.last.split('-').reverse().join('/') : 'sin entrenos', W - MG, y, { align: 'right' }); y += 5.4;
+    });
+    y += 4;
+  });
+  const pages = doc.getNumberOfPages();
+  for (let p = 1; p <= pages; p++) { doc.setPage(p); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor('#9AA1AD'); doc.text('Generado el ' + new Date().toLocaleDateString('es-ES') + '  ·  Solo incluye días de entreno y récords, no pesos ni datos corporales.', MG, 290); doc.text('Página ' + p + ' de ' + pages, W - MG, 290, { align: 'right' }); }
+  const safe = (name || 'gimnasio').replace(/[^A-Za-zÀ-ÿ0-9 ._-]/g, '').trim() || 'gimnasio';
+  return { blob: doc.output('blob'), filename: 'Constancia ' + safe + ' ' + ym + '.pdf' };
+}
+
 // ---------- resultados (entrenador) ----------
 
 function sessionScore(type, sets) {
@@ -2555,12 +2997,14 @@ async function renderResults(studentId, studentName) {
       <button type="button" class="back" id="back" aria-label="Volver">←</button>
     </div>
     <div id="r-msg" class="msg hidden"></div>
+    <button type="button" class="secondary" id="r-report">📄 Informe mensual en PDF</button>
     <section><h2 class="sec">Rangos</h2><div id="r-ranks" class="stack"><p class="muted">Cargando…</p></div></section>
     <section><h2 class="sec">Evolución</h2><div id="r-prog"><p class="muted">Cargando…</p></div></section>
     <section><h2 class="sec">Entrenos y duración</h2><div id="r-sess"><p class="muted">Cargando…</p></div></section>
     <h2 class="sec" style="margin:0">Resultados por ejercicio</h2>
     <div id="r-list"><p class="muted">Cargando…</p></div>`;
   document.getElementById('back').addEventListener('click', start);
+  document.getElementById('r-report').addEventListener('click', () => openReportSheet(studentId, studentName));
   fillProgress(document.getElementById('r-prog'), studentId);
   (async () => {
     const box = document.getElementById('r-sess');

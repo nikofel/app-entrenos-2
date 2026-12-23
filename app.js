@@ -2281,6 +2281,96 @@ async function renderRanks() {
   }
 }
 
+// ---------- medidas y peso corporal ----------
+const MEAS = [
+  { k: 'weight', label: 'Peso', unit: 'kg' },
+  { k: 'waist', label: 'Cintura', unit: 'cm' },
+  { k: 'chest', label: 'Pecho', unit: 'cm' },
+  { k: 'hips', label: 'Cadera', unit: 'cm' },
+  { k: 'arm', label: 'Brazo', unit: 'cm' },
+  { k: 'thigh', label: 'Muslo', unit: 'cm' },
+];
+function measChartSvg(points, unit) {
+  const W = 340; const H = 150; const L = 34; const R = 10; const T = 12; const B = 22;
+  if (points.length < 2) return '';
+  const ys = points.map((p) => p.v);
+  let lo = Math.min(...ys); let hi = Math.max(...ys);
+  const pad = Math.max((hi - lo) * 0.2, 0.5); lo -= pad; hi += pad;
+  const t0 = new Date(points[0].d).getTime(); const t1 = new Date(points[points.length - 1].d).getTime();
+  const x = (d) => L + (t1 === t0 ? 0.5 : (new Date(d).getTime() - t0) / (t1 - t0)) * (W - L - R);
+  const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const fmt = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
+  const path = points.map((p, i) => (i ? 'L' : 'M') + x(p.d).toFixed(1) + ' ' + y(p.v).toFixed(1)).join(' ');
+  const grid = [lo + pad, (lo + hi) / 2, hi - pad].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="#2c3340" stroke-dasharray="3 4"/><text x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="#9AA1AD">${fmt(v)}</text>`).join('');
+  const dots = points.map((p) => `<circle cx="${x(p.d).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="3.5" fill="#C8FF3D"/>`).join('');
+  const last = points[points.length - 1];
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Evolución en ${unit}">${grid}<path d="${path}" fill="none" stroke="#C8FF3D" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>${dots}<text x="${L}" y="${H - 6}" font-size="10" fill="#9AA1AD">${esc(shortDate(points[0].d))}</text><text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10" fill="#9AA1AD">${esc(shortDate(last.d))}</text></svg>`;
+}
+async function loadMeasures(boxId, studentId, editable) {
+  const box = document.getElementById(boxId);
+  if (!box) return;
+  const r = await db.from('body_measurements').select('id, measured_on, weight, waist, chest, hips, arm, thigh').eq('student_id', studentId).order('measured_on', { ascending: true });
+  if (r.error) { box.innerHTML = editable ? '<p class="muted">Medidas no disponibles todavía. (¿Has ejecutado medidas.sql en Supabase?)</p>' : ''; return; }
+  const rows = r.data || [];
+  let cur = 'weight';
+  const fmt = (n) => String(n).replace('.', ',');
+  const draw = () => {
+    const m = MEAS.find((x) => x.k === cur);
+    const pts = rows.filter((x) => x[cur] !== null && x[cur] !== undefined).map((x) => ({ d: x.measured_on, v: Number(x[cur]) }));
+    let delta = '';
+    if (pts.length >= 2) {
+      const d = Math.round((pts[pts.length - 1].v - pts[0].v) * 10) / 10;
+      delta = `<p class="muted">Desde ${esc(shortDate(pts[0].d))}: <strong>${d > 0 ? '+' : ''}${esc(fmt(d))} ${m.unit}</strong> (ahora ${esc(fmt(pts[pts.length - 1].v))} ${m.unit})</p>`;
+    } else if (pts.length === 1) delta = `<p class="muted">Última: <strong>${esc(fmt(pts[0].v))} ${m.unit}</strong>. Con dos medidas ya verás la gráfica.</p>`;
+    else delta = '<p class="muted">Todavía no hay datos de esta medida.</p>';
+    document.getElementById(boxId + '-chart').innerHTML = delta + measChartSvg(pts, m.unit);
+    box.querySelectorAll('.mchip').forEach((b) => b.classList.toggle('on', b.dataset.k === cur));
+  };
+  const hist = [...rows].reverse().slice(0, 8).map((x) => `<li><span class="muted">${esc(shortDate(x.measured_on))}</span> ${MEAS.filter((m) => x[m.k] !== null && x[m.k] !== undefined).map((m) => esc(m.label) + ' ' + esc(fmt(x[m.k]))).join(' · ')}${editable ? ` <button type="button" class="link mdel" data-id="${esc(x.id)}" aria-label="Borrar medida">Borrar</button>` : ''}</li>`).join('');
+  box.innerHTML = `
+    <div class="card">
+      <div class="mchips">${MEAS.map((m) => `<button type="button" class="mchip" data-k="${m.k}">${m.label}</button>`).join('')}</div>
+      <div id="${boxId}-chart"></div>
+      ${editable ? `<details class="m-add"><summary class="secondary">➕ Añadir medidas de hoy</summary>
+        <div class="m-form">
+          <label>Fecha<input type="date" id="${boxId}-date" value="${localDate()}"></label>
+          ${MEAS.map((m) => `<label>${m.label} (${m.unit})<input type="text" inputmode="decimal" data-m="${m.k}" placeholder="opcional"></label>`).join('')}
+          <div id="${boxId}-msg" class="msg hidden"></div>
+          <button type="button" class="primary" id="${boxId}-save">Guardar medidas</button>
+        </div></details>` : ''}
+      ${hist ? `<ul class="hx-list m-hist">${hist}</ul>` : ''}
+    </div>`;
+  box.querySelectorAll('.mchip').forEach((b) => b.addEventListener('click', () => { cur = b.dataset.k; draw(); }));
+  draw();
+  if (!editable) return;
+  box.querySelectorAll('.mdel').forEach((b) => b.addEventListener('click', async () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '¿Seguro? Pulsa otra vez'; return; }
+    await db.from('body_measurements').delete().eq('id', b.dataset.id);
+    loadMeasures(boxId, studentId, true);
+  }));
+  document.getElementById(boxId + '-save').addEventListener('click', async (ev) => {
+    const rec = { student_id: studentId, measured_on: document.getElementById(boxId + '-date').value || localDate() };
+    let any = false;
+    for (const inp of box.querySelectorAll('input[data-m]')) {
+      if (!inp.value.trim()) continue;
+      const v = numOrNull(inp.value);
+      if (v === null || v <= 0) return showMessage(boxId + '-msg', 'Revisa el valor de «' + inp.closest('label').textContent.trim().split('(')[0].trim() + '».');
+      rec[inp.dataset.m] = Math.round(v * 10) / 10; any = true;
+    }
+    if (!any) return showMessage(boxId + '-msg', 'Escribe al menos una medida.');
+    if (rec.weight && (rec.weight < 30 || rec.weight > 300)) return showMessage(boxId + '-msg', 'El peso debe estar entre 30 y 300 kg.');
+    setBusy(ev.currentTarget, true, 'Guardando…');
+    const up = await db.from('body_measurements').upsert(rec, { onConflict: 'student_id,measured_on' });
+    if (up.error) { setBusy(ev.currentTarget, false, 'Guardar medidas'); return showMessage(boxId + '-msg', friendlyError(up.error)); }
+    // Si es de hoy y trae peso, actualizamos también el peso del perfil (lo usan los rangos).
+    if (rec.weight && rec.measured_on === localDate()) {
+      const pu = await db.from('profiles').update({ body_weight: rec.weight }).eq('id', studentId);
+      if (!pu.error) me = { ...me, body_weight: rec.weight };
+    }
+    loadMeasures(boxId, studentId, true);
+  });
+}
+
 async function renderProfile() {
   showNav('profile');
   root.innerHTML = `
@@ -2293,6 +2383,7 @@ async function renderProfile() {
       </div>
       <div id="ph-msg" class="msg hidden"></div>
     </div>
+    <section><h2 class="sec">Mis medidas</h2><div id="meas-box"><p class="muted">Cargando…</p></div></section>
     <form class="card" id="profile-form" novalidate>
       <label>Nombre<input type="text" id="p-name" value="${esc(me.name || '')}" autocomplete="name"></label>
       <label>Sexo
@@ -2309,6 +2400,7 @@ async function renderProfile() {
     </form>
     <button type="button" class="link" id="logout">Cerrar sesión</button>`;
   document.getElementById('logout').addEventListener('click', logout);
+  loadMeasures('meas-box', me.id, true);
   const savePhoto = async (value) => {
     const { error } = await db.from('profiles').update({ avatar_url: value }).eq('id', me.id);
     if (error) return showMessage('ph-msg', friendlyError(error) + ' (¿has ejecutado el archivo foto-perfil.sql en Supabase?)');
@@ -3047,12 +3139,14 @@ async function renderResults(studentId, studentName) {
     <div id="r-msg" class="msg hidden"></div>
     <button type="button" class="secondary" id="r-report">📄 Informe mensual en PDF</button>
     <section><h2 class="sec">Rangos</h2><div id="r-ranks" class="stack"><p class="muted">Cargando…</p></div></section>
+    <section><h2 class="sec">Medidas y peso</h2><div id="r-meas"></div></section>
     <section><h2 class="sec">Evolución</h2><div id="r-prog"><p class="muted">Cargando…</p></div></section>
     <section><h2 class="sec">Entrenos y duración</h2><div id="r-sess"><p class="muted">Cargando…</p></div></section>
     <h2 class="sec" style="margin:0">Resultados por ejercicio</h2>
     <div id="r-list"><p class="muted">Cargando…</p></div>`;
   document.getElementById('back').addEventListener('click', start);
   document.getElementById('r-report').addEventListener('click', () => openReportSheet(studentId, studentName));
+  loadMeasures('r-meas', studentId, false);
   fillProgress(document.getElementById('r-prog'), studentId);
   (async () => {
     const box = document.getElementById('r-sess');

@@ -1284,7 +1284,7 @@ function formatSet(type, s) {
 async function fetchAllLogs(studentId) {
   const data = await pageAll(() => db
     .from('set_logs')
-    .select('performed_on, set_number, weight, reps, seconds, plan_exercises(exercise_id, exercises(id, name, record_type))')
+    .select('performed_on, set_number, weight, reps, seconds, plan_exercises(exercise_id, exercises(id, name, record_type, source_id, muscle_group, other_muscles))')
     .eq('student_id', studentId)
     .order('performed_on', { ascending: false })
     .order('id'));
@@ -1320,7 +1320,7 @@ function groupByExercise(all) {
   const map = {};
   all.forEach((l) => {
     const ex = l.plan_exercises.exercises;
-    const g = map[ex.id] || (map[ex.id] = { id: ex.id, name: ex.name, type: ex.record_type, sets: [] });
+    const g = map[ex.id] || (map[ex.id] = { id: ex.id, name: ex.name, type: ex.record_type, ex, sets: [] });
     g.sets.push(l);
   });
   return Object.values(map).map((g) => ({ ...g, best: bestMark(g.type, g.sets), last: g.sets.reduce((m, x) => (x.performed_on > m ? x.performed_on : m), ''), days: new Set(g.sets.map((x) => x.performed_on)).size }))
@@ -1331,6 +1331,41 @@ function setsByDay(sets, type) {
   sets.forEach((x) => { (d[x.performed_on] = d[x.performed_on] || []).push(x); });
   return Object.keys(d).sort().reverse().map((date) => ({ date, text: d[date].sort((a, b) => (a.set_number || 0) - (b.set_number || 0)).map((x) => formatSet(type, x)).join(' · ') }));
 }
+
+// Muñeco con los músculos trabajados (principales en lima, secundarios más suaves).
+function workedMuscles(exs) {
+  const prim = new Set(), sec = new Set();
+  exs.forEach((ex) => {
+    if (!ex || !ex.muscle_group) return;
+    const cfg = THUMB[ex.muscle_group];
+    if (cfg && cfg.all) return;
+    (ex.muscle_group === 'Cadera' ? ['Cadera'] : rankGroupsOf(ex)).forEach((g) => prim.add(g));
+    (ex.other_muscles || []).forEach((n) => expandMuscle(n).forEach((m) => sec.add(m)));
+  });
+  sec.forEach((m) => { if (prim.has(m)) sec.delete(m); });
+  return { prim, sec };
+}
+function workedFigureSvg(prim, sec, sex) {
+  const B = BODY[sex === 'mujer' ? 'F' : 'M'];
+  const gap = 18;
+  const view = (V, dx) => {
+    const gs = Object.keys(V.groups).map((g) => {
+      const isP = prim.has(g), isS = !isP && sec.has(g);
+      const fill = isP ? '#C8FF3D' : isS ? '#C8FF3D' : '#2B3340';
+      return `<g fill="${fill}" fill-opacity="${isS ? 0.5 : 1}">${V.groups[g].map((d) => `<path d="${d}"/>`).join('')}</g>`;
+    }).join('');
+    return `<g transform="translate(${dx} 0)">${gs}</g>`;
+  };
+  const W = B.front.w + gap + B.back.w, H = Math.max(B.front.h, B.back.h);
+  return `<svg class="wfig" viewBox="0 0 ${W} ${H}" aria-hidden="true">${view(B.front, 0)}${view(B.back, B.front.w + gap)}</svg>`;
+}
+function workedBlock(by) {
+  const { prim, sec } = workedMuscles(by.map((g) => g.ex));
+  if (!prim.size && !sec.size) return '';
+  const chips = (set, cls) => [...set].map((m) => `<span class="mchip ${cls}">${esc(m)}</span>`).join('');
+  return `<div class="worked">${workedFigureSvg(prim, sec, me && me.sex)}<div class="worked-txt">${prim.size ? `<p class="eyebrow">Trabajado</p><div class="mchips">${chips(prim, 'p')}</div>` : ''}${sec.size ? `<p class="eyebrow sub">Secundarios</p><div class="mchips">${chips(sec, 's')}</div>` : ''}</div></div>`;
+}
+
 async function renderHistory() {
   showNav('history');
   root.innerHTML = `<div class="top"><h1>Historial</h1></div>
@@ -1372,6 +1407,7 @@ async function renderHistory() {
         const ss = sessByDay[d] || [];
         const dur = ss.length ? '<p class="dur">⏱ ' + ss.map((x) => esc(durText(x.duration_seconds)) + (x.plan_days ? ' · Día ' + esc(x.plan_days.position) + ' ' + esc(x.plan_days.title) : '')).join('<br>⏱ ') + '</p>' : '';
         return `<div class="card"><strong>${esc(shortDate(d))}</strong> <span class="muted">· ${by.length} ${by.length === 1 ? 'ejercicio' : 'ejercicios'}</span>${dur}
+          ${workedBlock(by)}
           <ul class="hx-list">${by.map((g) => `<li><strong>${esc(g.name)}</strong><br><span class="muted">${esc(setsByDay(g.sets, g.type)[0].text)}</span></li>`).join('')}</ul></div>`;
       }).join('') || '<p class="muted">Sin resultados.</p>';
     }

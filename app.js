@@ -629,13 +629,13 @@ const barOver = (J) => mPlate(J.hand, 8);
 const dbs = (J) => mDb(J.hand);
 
 const MOVES = {
-  pressBanca: { ids: ['E001', 'E002', 'E003', 'E016', 'E017', 'E018'], cue: 'Baja la barra al pecho con control y empuja hasta estirar los brazos.',
+  pressBanca: { ids: ['E001', 'E002', 'E003', 'E016', 'E017', 'E018', 'E504', 'E556'], cue: 'Baja la barra al pecho con control y empuja hasta estirar los brazos.',
     a: { hip: [132, 112], tor: -90, foot: [150, 147], ha: [92, 63], eq: () => mBench(66, 152, 118), wt: barOver },
     b: { hip: [132, 112], tor: -90, foot: [150, 147], hr: [3, -15], eq: () => mBench(66, 152, 118), wt: barOver } },
-  pressManc: { ids: ['E004', 'E021'], cue: 'Baja las mancuernas a los lados del pecho y sube juntándolas arriba.',
+  pressManc: { ids: ['E004', 'E021', 'E618'], cue: 'Baja las mancuernas a los lados del pecho y sube juntándolas arriba.',
     a: { hip: [132, 112], tor: -90, foot: [150, 147], ha: [92, 63], eq: () => mBench(66, 152, 118), wt: dbs },
     b: { hip: [132, 112], tor: -90, foot: [150, 147], hr: [5, -6], eq: () => mBench(66, 152, 118), wt: dbs } },
-  flexiones: { ids: ['E010', 'E011', 'E012', 'E013', 'E110'], cue: 'Cuerpo recto como una tabla. Baja el pecho hacia el suelo y empuja.',
+  flexiones: { ids: ['E010', 'E011', 'E012', 'E013', 'E110', 'E024', 'E025', 'E026', 'E027'], cue: 'Cuerpo recto como una tabla. Baja el pecho hacia el suelo y empuja.',
     a: { hip: [102, 108], tor: -82, foot: [160, 144], ft: [5, 6], ha: [62, 146], es: -1 },
     b: { hip: [93, 134], tor: -88, foot: [160, 144], ft: [5, 6], ha: [62, 146], es: -1 } },
   aperturas: { ids: ['E006'], cue: 'Brazos casi estirados, ábrelos en arco hasta notar el pecho y ciérralos arriba.',
@@ -644,16 +644,16 @@ const MOVES = {
   dominadas: { ids: ['E030', 'E031', 'E032'], cue: 'Desde colgado, sube llevando el pecho a la barra y baja controlando.',
     a: { vb: HANG, hang: 1, hip: [95, 100], tor: 0, foot: [92, 166], ha: [95, 11], eq: () => mLine([55, 11], [135, 11], 4) },
     b: { vb: HANG, hang: 1, hip: [95, 72], tor: -6, foot: [88, 138], ha: [95, 11], es: -1, eq: () => mLine([55, 11], [135, 11], 4) } },
-  jalon: { ids: ['E033', 'E034'], cue: 'Tira de la barra hacia la parte alta del pecho llevando los codos abajo.',
+  jalon: { ids: [], cue: 'Tira de la barra hacia la parte alta del pecho llevando los codos abajo.',
     a: { hip: [95, 118], tor: -12, foot: [138, 147], ha: [100, 30], eq: (J) => mLine([70, 124], [112, 124], 6) + mLine([100, 2], J.hand, 2) + mLine([92, 30], [112, 30], 4, '#C6F135') },
     b: { hip: [95, 118], tor: -12, foot: [138, 147], ha: [112, 76], eq: (J) => mLine([70, 124], [112, 124], 6) + mLine([100, 2], J.hand, 2) + mLine([104, 76], [124, 76], 4, '#C6F135') } },
-  remoBarra: { ids: ['E036', 'E037'], cue: 'Espalda recta e inclinada. Lleva la barra al abdomen sin balancear el cuerpo.',
+  remoBarra: { ids: ['E036', 'E037', 'E055', 'E056', 'E520', 'E521'], cue: 'Espalda recta e inclinada. Lleva la barra al abdomen sin balancear el cuerpo.',
     a: { hip: [92, 92], tor: 58, foot: [88, 147], ha: [128, 112], wt: barOver },
     b: { hip: [92, 92], tor: 58, foot: [88, 147], ha: [112, 92], wt: barOver } },
-  remoSentado: { ids: ['E039'], cue: 'Pecho alto. Lleva las manos al abdomen juntando los omóplatos.',
+  remoSentado: { ids: ['E039', 'E041', 'E060', 'E514', 'E515', 'E516', 'E517', 'E518', 'E522', 'E523', 'E524', 'E525'], cue: 'Pecho alto. Lleva las manos al abdomen juntando los omóplatos.',
     a: { hip: [90, 118], tor: 0, foot: [138, 147], ha: [128, 84], eq: (J) => mLine([66, 124], [108, 124], 6) + mLine(J.hand, [182, 96], 2) },
     b: { hip: [90, 118], tor: 0, foot: [138, 147], ha: [96, 100], eq: (J) => mLine([66, 124], [108, 124], 6) + mLine(J.hand, [182, 96], 2) } },
-  pesoMuerto: { ids: ['E044'], cue: 'Empuja el suelo con las piernas, espalda neutra y extiende la cadera arriba.',
+  pesoMuerto: { ids: ['E044', 'E045', 'E046', 'E183'], cue: 'Empuja el suelo con las piernas, espalda neutra y extiende la cadera arriba.',
     a: { hip: [88, 108], tor: 70, foot: [82, 147], ha: [112, 141], wt: (J) => mPlate([112, 141], 9) },
     b: { hip: [92, 82], tor: 3, foot: [88, 147], ha: [96, 86], wt: (J) => mPlate(J.hand, 9) } },
   facePull: { ids: ['E047'], cue: 'Tira de la cuerda hacia la cara abriendo los codos hacia fuera y arriba.',
@@ -662,49 +662,49 @@ const MOVES = {
   pressMilitar: { ids: ['E064'], cue: 'Aprieta glúteos y abdomen. Empuja la barra por encima de la cabeza.',
     a: { hip: [100, 80], tor: 0, foot: [100, 147], ha: [105, 36], wt: barOver },
     b: { hip: [100, 80], tor: 0, foot: [100, 147], ha: [101, -6], wt: barOver } },
-  extTrasNuca: { ids: ['E108'], cue: 'Codos fijos apuntando arriba. Estira los brazos subiendo la mancuerna.',
+  extTrasNuca: { ids: ['E108', 'E561', 'E647'], cue: 'Codos fijos apuntando arriba. Estira los brazos subiendo la mancuerna.',
     a: { hip: [100, 80], tor: 0, foot: [100, 147], ha: [93, 30], es: 1, wt: dbs },
     b: { hip: [100, 80], tor: 0, foot: [100, 147], ha: [101, -6], wt: dbs } },
-  curlBarra: { ids: ['E094'], cue: 'Codos pegados al cuerpo. Sube la barra hacia los hombros sin balancearte.',
+  curlBarra: { ids: ['E094', 'E100'], cue: 'Codos pegados al cuerpo. Sube la barra hacia los hombros sin balancearte.',
     a: { hip: [100, 80], tor: 0, foot: [100, 147], ha: [103, 88], wt: barOver },
     b: { hip: [100, 80], tor: 0, foot: [100, 147], ha: [120, 36], wt: barOver } },
-  curlMancuerna: { ids: ['E095', 'E096'], cue: 'Codos pegados al cuerpo. Sube la mancuerna controlando también la bajada.',
+  curlMancuerna: { ids: ['E095', 'E096', 'E116', 'E643'], cue: 'Codos pegados al cuerpo. Sube la mancuerna controlando también la bajada.',
     a: { hip: [100, 80], tor: 0, foot: [100, 147], ha: [103, 88], wt: dbs },
     b: { hip: [100, 80], tor: 0, foot: [100, 147], ha: [120, 36], wt: dbs } },
-  pressFrances: { ids: ['E106'], cue: 'Codos quietos apuntando arriba. Baja la barra hacia la frente y estira.',
+  pressFrances: { ids: ['E106', 'E120', 'E121', 'E122', 'E646', 'E648', 'E649'], cue: 'Codos quietos apuntando arriba. Baja la barra hacia la frente y estira.',
     a: { hip: [132, 112], tor: -90, foot: [150, 147], ha: [92, 63], eq: () => mBench(66, 152, 118), wt: barOver },
     b: { hip: [132, 112], tor: -90, foot: [150, 147], ha: [78, 70], eq: () => mBench(66, 152, 118), wt: barOver } },
-  tricepsPolea: { ids: ['E107'], cue: 'Codos pegados a las costillas. Estira los brazos hacia abajo.',
+  tricepsPolea: { ids: ['E107', 'E118', 'E553', 'E559', 'E560'], cue: 'Codos pegados a las costillas. Estira los brazos hacia abajo.',
     a: { hip: [100, 80], tor: 6, foot: [100, 147], ha: [122, 64], eq: (J) => mLine(J.hand, [128, -10], 2) },
     b: { hip: [100, 80], tor: 6, foot: [100, 147], ha: [106, 88], eq: (J) => mLine(J.hand, [128, -10], 2) } },
   fondosBanco: { ids: ['E109'], cue: 'Manos en el banco, codos hacia atrás. Baja la cadera y empuja arriba.',
     a: { hip: [100, 103], tor: -8, foot: [150, 147], ha: [80, 110], eq: () => mBench(60, 92, 112) },
     b: { hip: [100, 128], tor: -8, foot: [150, 147], ha: [80, 110], eq: () => mBench(60, 92, 112) } },
-  sentadilla: { ids: ['E125', 'E126', 'E141'], cue: 'Rodillas hacia fuera, espalda firme. Baja controlado y empuja el suelo.',
+  sentadilla: { ids: ['E125', 'E126', 'E141', 'E142', 'E143', 'E144', 'E145', 'E146', 'E564', 'E575', 'E589', 'E573'], cue: 'Rodillas hacia fuera, espalda firme. Baja controlado y empuja el suelo.',
     a: { hip: [100, 82], tor: 4, foot: [100, 147], hr: [-6, -4], wt: (J) => mPlate(mOff(J.sh, -3, -3), 8) },
     b: { hip: [84, 126], tor: 40, foot: [100, 147], hr: [-6, -4], wt: (J) => mPlate(mOff(J.sh, -3, -3), 8) } },
-  goblet: { ids: ['E127'], cue: 'Mancuerna pegada al pecho, torso erguido. Baja entre las rodillas.',
+  goblet: { ids: ['E127', 'E269'], cue: 'Mancuerna pegada al pecho, torso erguido. Baja entre las rodillas.',
     a: { hip: [100, 82], tor: 2, foot: [100, 147], hr: [14, 4], wt: dbs },
     b: { hip: [86, 124], tor: 22, foot: [100, 147], hr: [14, 2], wt: dbs } },
-  prensa: { ids: ['E129'], cue: 'Espalda pegada al respaldo. Baja hasta unos 90° y empuja sin bloquear las rodillas.',
+  prensa: { ids: ['E129', 'E147', 'E148', 'E568', 'E569', 'E570'], cue: 'Espalda pegada al respaldo. Baja hasta unos 90° y empuja sin bloquear las rodillas.',
     a: { hip: [70, 118], tor: -45, foot: [125, 78], ha: [84, 104], eq: (J) => mLine(mOff(J.hip, -22, 22), mOff(J.sh, -8, -8), 5) + mLine(mOff(J.foot, 4, 22), mOff(J.foot, 14, -2), 6) },
     b: { hip: [70, 118], tor: -45, foot: [100, 100], ha: [84, 104], eq: (J) => mLine(mOff(J.hip, -22, 22), mOff(J.sh, -8, -8), 5) + mLine(mOff(J.foot, 3, 16), mOff(J.foot, 13, -6), 6) } },
-  bulgara: { ids: ['E131'], cue: 'Pie de atrás en el banco. Baja en vertical con el torso firme.',
+  bulgara: { ids: ['E131', 'E572', 'E151', 'E152'], cue: 'Pie de atrás en el banco. Baja en vertical con el torso firme.',
     a: { hip: [92, 84], tor: 4, foot: [120, 147], foot2: [64, 111], ks2: -1, hr: [2, 46], eq: () => mBench(40, 76, 116), wt: dbs },
     b: { hip: [98, 112], tor: 8, foot: [122, 147], foot2: [64, 111], ks2: -1, hr: [2, 46], eq: () => mBench(40, 76, 116), wt: dbs } },
-  zancada: { ids: ['E132', 'E133'], cue: 'Da un paso largo y baja la rodilla de atrás hacia el suelo.',
+  zancada: { ids: ['E132', 'E133', 'E134', 'E571'], cue: 'Da un paso largo y baja la rodilla de atrás hacia el suelo.',
     a: { hip: [100, 82], tor: 0, foot: [100, 147], hr: [2, 46], wt: dbs },
     b: { hip: [98, 114], tor: 0, foot: [128, 147], foot2: [68, 147], ft: [5, 6], ks2: -1, hr: [2, 46], wt: dbs } },
-  rumano: { ids: ['E156', 'E157'], cue: 'Empuja la cadera hacia atrás con la espalda recta. La barra roza las piernas.',
+  rumano: { ids: ['E156', 'E157', 'E167', 'E580', 'E581', 'E651'], cue: 'Empuja la cadera hacia atrás con la espalda recta. La barra roza las piernas.',
     a: { hip: [100, 82], tor: 0, foot: [98, 147], ha: [104, 86], wt: barOver },
     b: { hip: [78, 86], tor: 75, foot: [98, 147], ha: [112, 118], wt: barOver } },
-  curlFemoral: { ids: ['E158'], cue: 'Cadera pegada al banco. Lleva los talones hacia los glúteos.',
+  curlFemoral: { ids: ['E158', 'E577', 'E582', 'E652', 'E653'], cue: 'Cadera pegada al banco. Lleva los talones hacia los glúteos.',
     a: { hip: [120, 114], tor: -90, foot: [186, 112], ft: [3, 6], ha: [62, 116], eq: () => mBench(60, 152, 121) },
     b: { hip: [120, 114], tor: -90, foot: [150, 78], ft: [3, 6], ks: 1, ha: [62, 116], eq: () => mBench(60, 152, 121) } },
-  hipThrust: { ids: ['E174', 'E190'], cue: 'Sube la cadera apretando glúteos hasta alinear rodillas, cadera y hombros.',
+  hipThrust: { ids: ['E174', 'E190', 'E175', 'E191', 'E583', 'E584', 'E660'], cue: 'Sube la cadera apretando glúteos hasta alinear rodillas, cadera y hombros.',
     a: { hip: [100, 138], tor: -50, foot: [135, 147], ha: [100, 128], eq: () => mBench(34, 76, 114), wt: (J) => mPlate(mOff(J.hip, 0, -7), 8) },
     b: { hip: [100, 112], tor: -90, foot: [135, 147], ha: [100, 106], eq: () => mBench(34, 76, 114), wt: (J) => mPlate(mOff(J.hip, 0, -7), 8) } },
-  gemelos: { ids: ['E205'], cue: 'Sube todo lo que puedas sobre las puntas y baja despacio hasta estirar.',
+  gemelos: { ids: ['E205', 'E207', 'E217', 'E218', 'E380', 'E406', 'E407', 'E443', 'E475', 'E594', 'E595', 'E661', 'E662', 'E663'], cue: 'Sube todo lo que puedas sobre las puntas y baja despacio hasta estirar.',
     a: { hip: [100, 76], tor: 0, foot: [100, 143], ft: [10, -3], hr: [2, 46], eq: mStep, wt: dbs },
     b: { hip: [100, 62], tor: 0, foot: [100, 129], ft: [7, 11], hr: [2, 46], eq: mStep, wt: dbs } },
   plancha: { ids: ['E229'], single: true, cue: 'Mantén el cuerpo recto de cabeza a talones, abdomen y glúteos apretados.',
@@ -718,6 +718,50 @@ const MOVES = {
   buenosDias: { ids: ['E163'], cue: 'Barra en la espalda. Lleva la cadera atrás con la espalda recta y vuelve.',
     a: { hip: [100, 82], tor: 4, foot: [100, 147], hr: [-6, -4], wt: (J) => mPlate(mOff(J.sh, -3, -3), 8) },
     b: { hip: [76, 86], tor: 80, foot: [98, 147], hr: [-6, -4], wt: (J) => mPlate(mOff(J.sh, -3, -3), 8) } },
+  /* NUEVOS:INI */
+  curlPolea: { ids: ['E099', 'E117', 'E550', 'E551', 'E642'], cue: "Codos pegados al cuerpo. Sube la polea sin balancear el tronco." },
+  curlBayesiano: { ids: ['E640'], cue: "Brazo por detrás del cuerpo. Sube la mano sin mover el codo y nota el bíceps estirado abajo." },
+  curlInclinado: { ids: ['E098'], cue: "Tumbado en el banco inclinado, brazos colgando rectos hacia el suelo. Sube sin mover los codos." },
+  curlPredicador: { ids: ['E097', 'E544', 'E545', 'E546', 'E547'], cue: "Brazo apoyado en el pupitre. Sube sin despegar el codo y baja controlando hasta casi estirar." },
+  curlConcentracion: { ids: ['E115'], cue: "Sentado, codo apoyado en el muslo. Sube la mancuerna despacio y baja sin soltar la tensión." },
+  curlSpider: { ids: ['E114', 'E641'], cue: "Pecho apoyado en el banco inclinado, brazos colgando rectos. Sube sin balancear." },
+  curlFemoralSentado: { ids: ['E159', 'E160', 'E578'], cue: "Espalda pegada al respaldo. Lleva los talones hacia abajo y atrás y vuelve controlando." },
+  nordic: { ids: ['E153', 'E162', 'E170', 'E171', 'E172', 'E378'], cue: "Rodillas apoyadas y tobillos sujetos. Baja el cuerpo recto, frenando con los isquios, y vuelve." },
+  gemeloSentado: { ids: ['E206', 'E219', 'E597'], cue: "Rodillas dobladas a 90°. Sube los talones todo lo que puedas y baja despacio." },
+  puenteGluteo: { ids: ['E176', 'E193', 'E192', 'E655'], cue: "Tumbado boca arriba, pies apoyados. Sube la cadera apretando glúteos y baja sin tocar el suelo del todo." },
+  curlFemoralPuente: { ids: ['E165', 'E161', 'E168', 'E169', 'E656', 'E657', 'E658'], cue: "Cadera arriba y firme. Desliza los talones hacia los glúteos y vuelve estirando sin bajar la cadera." },
+  extensionRodilla: { ids: ['E130', 'E149', 'E150', 'E574'], cue: "Espalda pegada al respaldo. Estira las rodillas sin bloquearlas y baja despacio." },
+  sentadillaHack: { ids: ['E128', 'E565', 'E566', 'E567', 'E650'], cue: "Espalda y cabeza pegadas al respaldo. Baja controlado hasta unos 90° y empuja la plataforma." },
+  stepUp: { ids: ['E135', 'E323', 'E198', 'E136', 'E440', 'E472', 'E473'], cue: "Pisa el cajón entero con el pie. Empuja con esa pierna para subir y baja controlado." },
+  pressInclinado: { ids: ['E005', 'E505', 'E619', 'E502'], cue: "Banco inclinado, omóplatos juntos. Baja hasta la parte alta del pecho y empuja en vertical." },
+  pressMaquina: { ids: ['E015', 'E501', 'E503', 'E624', 'E508', 'E022'], cue: "Espalda pegada al respaldo. Empuja las asas al frente sin bloquear los codos y vuelve despacio." },
+  fondosParalelas: { ids: ['E014', 'E028', 'E302', 'E506', 'E554', 'E555'], cue: "Brazos estirados, hombros lejos de las orejas. Baja con control hasta unos 90° en el codo y empuja." },
+  patadaTriceps: { ids: ['E557', 'E558'], cue: "Torso inclinado y codo fijo pegado al cuerpo. Estira el brazo hacia atrás y vuelve." },
+  rumanoUnaPierna: { ids: ['E166', 'E464'], cue: "Apoyado en una pierna, la otra va atrás en línea con el torso. Baja con la espalda recta y vuelve apretando el glúteo." },
+  hiperextension: { ids: ['E164', 'E532', 'E659', 'E243', 'E605', 'E701', 'E703'], cue: "Cadera apoyada en la almohadilla. Sube el torso hasta quedar en línea con las piernas, sin pasarte." },
+  remoMancuerna: { ids: ['E038', 'E629'], cue: "Una mano apoyada en el banco, espalda plana. Lleva la mancuerna hacia la cadera con el codo pegado." },
+  remoInvertido: { ids: ['E058', 'E059', 'E301'], cue: "Cuerpo recto como una tabla. Lleva el pecho a la barra juntando los omóplatos y baja controlado." },
+  pullover: { ids: ['E043', 'E626', 'E526'], cue: "Brazos casi estirados. Lleva la mancuerna por detrás de la cabeza hasta notar el estiramiento y vuelve en arco." },
+  sitUp: { ids: ['E240'], cue: "Pies sujetos, manos al pecho o tras la nuca sin tirar del cuello. Sube el tronco despacio y baja controlado." },
+  crunchPolea: { ids: ['E236', 'E598', 'E603', 'E664'], cue: "Cuerda a la altura de la cabeza. Redondea el tronco llevando los codos a las rodillas, sin tirar con los brazos." },
+  ruedaAbdominal: { ids: ['E238'], cue: "Rodillas apoyadas, espalda neutra. Rueda hacia delante sin hundir la zona lumbar y vuelve con el abdomen." },
+  rodillasColgado: { ids: ['E189', 'E601', 'E602', 'E204'], cue: "Colgado sin balancearte. Sube las rodillas hacia el pecho curvando la pelvis y baja despacio." },
+  toesToBar: { ids: ['E274', 'E303', 'E253', 'E275', 'E252'], cue: "Piernas casi rectas. Lleva los pies a la barra controlando el balanceo y baja sin soltar la tensión." },
+  patadaGluteo: { ids: ['E177', 'E194', 'E585', 'E586'], cue: "Apoyado y con el tronco firme. Lleva la pierna hacia atrás apretando el glúteo, sin arquear la espalda." },
+  pressHombroSentado: { ids: ['E065', 'E066', 'E083', 'E534', 'E535'], cue: "Espalda apoyada y abdomen firme. Empuja hacia arriba sin arquear la zona lumbar y baja hasta la altura de las orejas." },
+  pressHombroUna: { ids: ['E543', 'E667', 'E082', 'E081'], cue: "Aprieta glúteos y abdomen. Empuja la mancuerna arriba con un brazo sin inclinar el tronco." },
+  elevacionLateral: { ids: ['E067', 'E068', 'E069', 'E084', 'E085', 'E086', 'E537'], cue: "Codos ligeramente flexionados. Sube los brazos hacia los lados hasta la altura de los hombros y baja despacio." },
+  elevacionLateralUna: { ids: ['E632', 'E633'], cue: "Codo ligeramente flexionado. Sube el brazo hacia el lado hasta la altura del hombro y baja controlado." },
+  remoAlMenton: { ids: ['E071', 'E540'], cue: "Agarre algo más ancho que los hombros. Sube la barra pegada al cuerpo con los codos por encima de las manos." },
+  crucePolasAltoBajo: { ids: ['E007'], cue: "Ligera inclinación al frente, codos algo flexionados. Cierra los brazos en arco hasta cruzar las manos delante y vuelve sin soltar la tensión." },
+  crucePolasBajoAlto: { ids: ['E008'], cue: "Poleas bajas, pecho alto. Sube los brazos en arco hasta juntar las manos a la altura del pecho y baja controlado." },
+  crucePolasPecho: { ids: ['E507', 'E029'], cue: "Poleas a la altura del pecho. Junta las manos al frente con los codos ligeramente flexionados y abre despacio." },
+  crucePolasUna: { ids: ['E621', 'E622'], cue: "Un brazo cada vez, tronco estable. Lleva la mano en arco hacia el centro y vuelve controlando." },
+  aperturasContractor: { ids: ['E009', 'E623'], cue: "Espalda pegada al respaldo, codos ligeramente flexionados. Junta los brazos al frente apretando el pecho y abre despacio." },
+  jalonAncho: { ids: ['E033', 'E509', 'E512', 'E053'], cue: "Agarre ancho. Lleva la barra a la parte alta del pecho bajando los codos hacia las costillas, sin balancear el tronco." },
+  jalonEstrecho: { ids: ['E034', 'E511', 'E513'], cue: "Agarre estrecho: las manos casi juntas. Baja la barra al pecho con los codos hacia delante y pegados al cuerpo." },
+  jalonUna: { ids: ['E035', 'E510', 'E625'], cue: "Un brazo cada vez, tronco quieto. Lleva el codo hacia la cadera y vuelve estirando despacio." },
+  /* NUEVOS:FIN */
 };
 
 const MOVE_BY_ID = {};
@@ -726,11 +770,30 @@ const MOVE_KEY_BY_ID = {};
 Object.keys(MOVES).forEach((k) => MOVES[k].ids.forEach((id) => { MOVE_KEY_BY_ID[id] = k; }));
 const moveOf = (ex) => (ex && MOVE_BY_ID[ex.source_id || ex.id]) || null;
 
+const _dibWait = {};
+function loadDibChunk(file, cb) {
+  if (_dibWait[file] === 'ok') return cb();
+  if (_dibWait[file]) { _dibWait[file].push(cb); return; }
+  _dibWait[file] = [cb];
+  window.dibLoaded = (f) => { const l = _dibWait[f]; if (!l || l === 'ok') return; _dibWait[f] = 'ok'; l.forEach((fn) => fn()); };
+  const sc = document.createElement('script');
+  sc.src = './' + file;
+  sc.onerror = () => { const l = _dibWait[file]; _dibWait[file] = null; document.querySelectorAll('[data-dkey] .muted').forEach((p) => { p.textContent = 'No se ha podido cargar el dibujo.'; }); };
+  document.head.appendChild(sc);
+}
 function moveHtml(ex) {
   const m = moveOf(ex);
   if (!m) return '';
   // Dibujos nuevos (muñeco articulado, archivo dibujos.js). Si no hay dibujo nuevo, se usa el antiguo.
-  const art = window.DIBUJOS && window.DIBUJOS[MOVE_KEY_BY_ID[ex.source_id || ex.id]];
+  const mkey = MOVE_KEY_BY_ID[ex.source_id || ex.id];
+  const art = window.DIBUJOS && window.DIBUJOS[mkey];
+  if (!art && window.DIB_CHUNK && window.DIB_CHUNK[mkey]) {
+    // El dibujo está en un trozo aparte: se descarga solo cuando se necesita.
+    loadDibChunk(window.DIB_CHUNK[mkey], () => {
+      document.querySelectorAll('[data-dkey="' + mkey + '"]').forEach((el) => { const t = document.createElement('div'); t.innerHTML = moveHtml(ex); el.replaceWith(...t.childNodes); });
+    });
+    return `<div class="artbox" data-dkey="${esc(mkey)}"><div class="artstage single"><p class="muted" style="text-align:center;padding:60px 0">Cargando dibujo…</p></div></div>`;
+  }
   if (art && art.svg) {
     // Muñeco articulado animado: un solo dibujo cuyas articulaciones se mueven del inicio al final.
     return `<div class="artbox"><div class="artstage${art.single ? ' single' : ''}"><div class="fr">${art.svg}</div></div><p class="artview">Vista ${esc(art.v)}${art.single ? ' · posición' : ' · movimiento'}</p></div><p class="mcue">${esc(m.cue)}</p>`;

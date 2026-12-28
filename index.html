@@ -498,6 +498,16 @@ body { background-image: none !important; }
 html[data-theme="light"] .card, html[data-theme="light"] .xcard, html[data-theme="light"] .list-row, html[data-theme="light"] .stat, html[data-theme="light"] .rank-row, html[data-theme="light"] .empty { box-shadow: 0 1px 2px rgba(22,32,44,.06), 0 8px 20px rgba(22,32,44,.06); background: var(--card); }
 .avatar-btn { background: none; border: 0; padding: 0; min-height: 0; border-radius: 50%; cursor: pointer; flex: none; }
 .avatar-btn:active { transform: scale(.95); }
+.welcome { min-height: 80vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 16px; padding: 24px 8px; position: relative; }
+.wel-skip { position: absolute; top: 0; right: 0; }
+.wel-icon { width: 96px; height: 96px; border-radius: 28px; background: var(--accent); color: var(--on-accent); display: flex; align-items: center; justify-content: center; margin-bottom: 8px; }
+.wel-icon svg { width: 46px; height: 46px; }
+.welcome h1 { font-size: 28px; margin: 0; }
+.welcome p { max-width: 320px; margin: 0; line-height: 1.5; }
+.wel-dots { display: flex; gap: 8px; margin: 8px 0; }
+.wel-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--field-line); }
+.wel-dots span.on { width: 24px; border-radius: 4px; background: var(--accent); }
+.welcome .primary { width: 100%; max-width: 320px; }
 .theme-seg { display: flex; gap: 6px; }
 .theme-seg button { flex: 1; height: 40px; border-radius: 12px; border: 1px solid var(--field-line); background: var(--field); color: var(--muted); font-weight: 600; }
 .theme-seg button.on { background: var(--accent); color: var(--on-accent); border-color: transparent; }

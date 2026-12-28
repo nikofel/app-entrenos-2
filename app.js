@@ -281,6 +281,48 @@ async function loadProfile(user) {
   return null;
 }
 
+// ---------- pantalla de bienvenida (primera vez en cada móvil) ----------
+function welcomeKey(profile) { return 'bienvenida_v1_' + profile.role; }
+function welcomeSeen(profile) { try { return localStorage.getItem(welcomeKey(profile)) === '1'; } catch (e) { return true; } }
+function welcomeSteps(role) {
+  if (role === 'coach') return [
+    { icon: 'users', title: 'Invita a tus alumnos', text: 'En Inicio tienes tu código de entrenador. Pásaselo a cada alumno: lo escribe al crear su cuenta y queda vinculado contigo.' },
+    { icon: 'plans', title: 'Crea y asigna planes', text: 'Arma el plan con la biblioteca de ejercicios, con sus dibujos animados, y envíaselo. El alumno lo ve al momento.' },
+    { icon: 'rank', title: 'Mira cómo van', text: 'El panel «Hoy» te avisa de quién lleva días parado, de las rachas en riesgo y de los récords. Toca tu foto para ver tu perfil y unirte a un gimnasio.' },
+  ];
+  if (role === 'director') return [
+    { icon: 'home', title: 'Crea tu gimnasio', text: 'Ponle nombre y tendrás un código de gimnasio. Compártelo con tus entrenadores.' },
+    { icon: 'users', title: 'Tu equipo se une', text: 'Cada entrenador escribe el código en su perfil y aparece en tu panel con sus alumnos.' },
+    { icon: 'rank', title: 'Controla la constancia', text: 'Ves cuántos alumnos entrenan cada semana y puedes sacar un informe en PDF.' },
+  ];
+  return [
+    { icon: 'dumbbell', title: 'Tu entreno, paso a paso', text: 'Abre el entreno del día, mira cómo se hace cada ejercicio y apunta kilos y repeticiones. La app te sugiere cuándo subir peso.' },
+    { icon: 'rank', title: 'Sube de rango', text: 'Cada músculo tiene su rango según tu fuerza y tu peso. Cuida tu racha de días seguidos y mira tu progreso en el historial.' },
+    { icon: 'users', title: 'Entrena con amigos', text: 'Añade amigos con su código y compara rangos y marcas. Ellos y tu gimnasio verán tu nombre, foto, rangos, marcas y constancia.' },
+  ];
+}
+function renderWelcome(profile, done) {
+  const steps = welcomeSteps(profile.role);
+  let i = 0;
+  const finish = () => { try { localStorage.setItem(welcomeKey(profile), '1'); } catch (e) { /* nada */ } done(); };
+  const paint = () => {
+    const st = steps[i];
+    const last = i === steps.length - 1;
+    root.innerHTML = `
+      <div class="welcome">
+        <button type="button" class="link wel-skip" id="wel-skip" ${last ? 'hidden' : ''}>Saltar</button>
+        <div class="wel-icon" aria-hidden="true">${ICONS[st.icon] || ICONS.dumbbell}</div>
+        <h1>${esc(st.title)}</h1>
+        <p class="muted">${esc(st.text)}</p>
+        <div class="wel-dots" aria-label="Paso ${i + 1} de ${steps.length}">${steps.map((_, k) => `<span class="${k === i ? 'on' : ''}"></span>`).join('')}</div>
+        <button type="button" class="primary big" id="wel-next">${last ? 'Empezar' : 'Siguiente'}</button>
+      </div>`;
+    document.getElementById('wel-next').addEventListener('click', () => { if (last) finish(); else { i += 1; paint(); } });
+    document.getElementById('wel-skip').addEventListener('click', finish);
+  };
+  paint();
+}
+
 async function renderHome(user) {
   const profile = await loadProfile(user);
   if (!profile) {
@@ -293,6 +335,7 @@ async function renderHome(user) {
     return;
   }
   me = profile;
+  if (!welcomeSeen(profile)) { hideNav(); return renderWelcome(profile, () => renderHome(user)); }
   if (profile.role === 'director') hideNav(); else showNav('home');
 
   const isCoach = profile.role === 'coach';

@@ -146,7 +146,7 @@ function renderAuth(mode) {
   root.innerHTML = `
     <div class="auth-hero">
       <div class="logo">${ICONS.dumbbell}</div>
-      <h1>App de entrenos</h1>
+      <h1>manappger</h1>
       <p class="muted">Tu plan, tus marcas y tu progreso, siempre contigo.</p>
     </div>
     <div class="tabs" role="group" aria-label="Modo de acceso">
@@ -641,7 +641,7 @@ const MOVES = {
   aperturas: { ids: ['E006'], cue: 'Brazos casi estirados, ábrelos en arco hasta notar el pecho y ciérralos arriba.',
     a: { hip: [132, 112], tor: -90, foot: [150, 147], hr: [8, 34], eq: () => mBench(66, 152, 118), wt: dbs },
     b: { hip: [132, 112], tor: -90, foot: [150, 147], hr: [0, -46], eq: () => mBench(66, 152, 118), wt: dbs } },
-  dominadas: { ids: ['E030', 'E031', 'E032'], cue: 'Desde colgado, sube llevando el pecho a la barra y baja controlando.',
+  dominadas: { ids: ['E030', 'E031', 'E032', 'E052', 'E277', 'E528', 'E049', 'E050'], cue: 'Desde colgado, sube llevando el pecho a la barra y baja controlando.',
     a: { vb: HANG, hang: 1, hip: [95, 100], tor: 0, foot: [92, 166], ha: [95, 11], eq: () => mLine([55, 11], [135, 11], 4) },
     b: { vb: HANG, hang: 1, hip: [95, 72], tor: -6, foot: [88, 138], ha: [95, 11], es: -1, eq: () => mLine([55, 11], [135, 11], 4) } },
   jalon: { ids: [], cue: 'Tira de la barra hacia la parte alta del pecho llevando los codos abajo.',
@@ -747,7 +747,7 @@ const MOVES = {
   ruedaAbdominal: { ids: ['E238'], cue: "Rodillas apoyadas, espalda neutra. Rueda hacia delante sin hundir la zona lumbar y vuelve con el abdomen." },
   rodillasColgado: { ids: ['E189', 'E601', 'E602', 'E204'], cue: "Colgado sin balancearte. Sube las rodillas hacia el pecho curvando la pelvis y baja despacio." },
   toesToBar: { ids: ['E274', 'E303', 'E253', 'E275', 'E252'], cue: "Piernas casi rectas. Lleva los pies a la barra controlando el balanceo y baja sin soltar la tensión." },
-  patadaGluteo: { ids: ['E177', 'E194', 'E585', 'E586'], cue: "Apoyado y con el tronco firme. Lleva la pierna hacia atrás apretando el glúteo, sin arquear la espalda." },
+  patadaGluteo: { ids: ['E177', 'E194', 'E585', 'E586', 'E593'], cue: "Apoyado y con el tronco firme. Lleva la pierna hacia atrás apretando el glúteo, sin arquear la espalda." },
   pressHombroSentado: { ids: ['E065', 'E066', 'E083', 'E534', 'E535'], cue: "Espalda apoyada y abdomen firme. Empuja hacia arriba sin arquear la zona lumbar y baja hasta la altura de las orejas." },
   pressHombroUna: { ids: ['E543', 'E667', 'E082', 'E081'], cue: "Aprieta glúteos y abdomen. Empuja la mancuerna arriba con un brazo sin inclinar el tronco." },
   elevacionLateral: { ids: ['E067', 'E068', 'E069', 'E084', 'E085', 'E086', 'E537'], cue: "Codos ligeramente flexionados. Sube los brazos hacia los lados hasta la altura de los hombros y baja despacio." },
@@ -761,6 +761,48 @@ const MOVES = {
   jalonAncho: { ids: ['E033', 'E509', 'E512', 'E053'], cue: "Agarre ancho. Lleva la barra a la parte alta del pecho bajando los codos hacia las costillas, sin balancear el tronco." },
   jalonEstrecho: { ids: ['E034', 'E511', 'E513'], cue: "Agarre estrecho: las manos casi juntas. Baja la barra al pecho con los codos hacia delante y pegados al cuerpo." },
   jalonUna: { ids: ['E035', 'E510', 'E625'], cue: "Un brazo cada vez, tronco quieto. Lleva el codo hacia la cadera y vuelve estirando despacio." },
+  plancha: { ids: ['E245'], cue: "Cuerpo recto de cabeza a talones. Aprieta glúteos y abdomen, sin hundir ni subir la cadera; respira y mantén." },
+  planchaToque: { ids: ['E246'], cue: "Plancha alta con pies algo abiertos. Toca el hombro contrario sin girar la cadera y alterna." },
+  birdDog: { ids: ['E232'], cue: "A cuatro apoyos con la espalda plana. Estira brazo y pierna contrarios sin girar la cadera y vuelve controlando." },
+  hollow: { ids: ['E241', 'E251'], cue: "Zona lumbar pegada al suelo. Eleva hombros y piernas estiradas formando una \"banana\" y mantén sin soltar el abdomen." },
+  superman: { ids: ['E700'], cue: "Boca abajo, brazos estirados. Eleva a la vez brazos, pecho y piernas sin forzar el cuello y baja despacio." },
+  kbSwing: { ids: ['E267', 'E665'], cue: "Bisagra de cadera, no sentadilla. El impulso sale de los glúteos: lanza la pesa hasta el pecho con los brazos relajados." },
+  kbSwingAmericano: { ids: ['E268'], cue: "Mismo impulso de cadera, pero la pesa sube por encima de la cabeza con los brazos estirados. Cuida no arquear la espalda arriba." },
+  elevacionFrontal: { ids: ['E070', 'E634'], cue: "De pie, tronco quieto. Sube el brazo estirado al frente hasta la altura del hombro y baja controlando, sin balanceo." },
+  elevacionFrontalPolea: { ids: ['E538', 'E539'], cue: "De espaldas a la polea baja. Sube el brazo estirado al frente hasta el hombro con el tronco firme." },
+  carrySuitcase: { ids: ['E242'], cue: "Un solo peso al costado, tronco recto sin inclinarte. Camina con pasos cortos y controla el equilibrio." },
+  carryRack: { ids: ['E256'], cue: "Peso en la posición de rack, codos pegados. Camina erguido apretando el abdomen sin arquear la espalda." },
+  carryOverhead: { ids: ['E257'], cue: "Peso arriba con el brazo bloqueado y la costilla abajo. Camina despacio con el hombro estable." },
+  pistol: { ids: ['E279'], cue: "Una pierna apoyada, la otra estirada al frente. Baja controlado con el talón en el suelo y sube sin impulso." },
+  pistolAsistida: { ids: ['E465'], cue: "Agarrado a las asas, ayúdate lo justo con los brazos. Baja a una pierna con control y sube empujando con la pierna." },
+  wallSit: { ids: ['E138'], cue: "Espalda pegada a la pared y muslos paralelos al suelo, rodillas sobre los tobillos. Mantén sin apoyar las manos en las piernas." },
+  tibialis: { ids: ['E209', 'E222', 'E223'], cue: "Espalda y glúteos contra la pared, pies adelantados. Sube las puntas de los pies hacia las espinillas y baja despacio." },
+  sledPush: { ids: ['E283', 'E319', 'E334'], cue: "Cuerpo inclinado, brazos estirados sobre el trineo. Pasos potentes y cortos empujando el suelo con la espalda firme." },
+  pulloverPolea: { ids: ['E042', 'E061', 'E527'], cue: "Brazos casi estirados y tronco ligeramente inclinado. Lleva la barra o cuerda en arco hasta los muslos sintiendo el dorsal." },
+  pullThrough: { ids: ['E173', 'E654'], cue: "De espaldas a la polea, cuerda entre las piernas. Bisagra de cadera con espalda neutra y vuelve a ponerte de pie empujando la cadera al frente." },
+  saltoVertical: { ids: ['E336', 'E337', 'E357', 'E358', 'E359', 'E360', 'E361', 'E467', 'E424'], cue: "Flexiona cadera y rodillas, impulsa los brazos arriba y salta lo más alto posible. Aterriza suave con las rodillas flexionadas." },
+  aterrizaje: { ids: ['E381', 'E416', 'E492', 'E493', 'E466', 'E416'], cue: "Aterriza sobre el antepié y baja a media sentadilla absorbiendo el impacto: rodillas sobre los pies, pecho alto, sin que se junten." },
+  pogo: { ids: ['E216', 'E342', 'E343', 'E362', 'E363'], cue: "Rodillas casi estiradas. Rebota con los tobillos, contactos muy breves y rápidos, tronco firme." },
+  tuckJump: { ids: ['E373'], cue: "Salta explosivo y lleva las rodillas al pecho en el aire. Aterriza suave y repite con control." },
+  boxJump: { ids: ['E272', 'E339', 'E299'], cue: "Salta con los dos pies a la vez y cae sobre el cajón en media sentadilla. Sube erguido y baja caminando." },
+  saltoHorizontal: { ids: ['E338', 'E348', 'E366', 'E367'], cue: "Balancea los brazos atrás, extiende cadera y rodillas y salta lo más lejos posible. Aterriza estable con la cadera atrás." },
+  sprint: { ids: ['E352', 'E353', 'E389', 'E390', 'E399', 'E400', 'E423', 'E418', 'E409'], cue: "Inclinación al frente, rodilla alta y empuje potente. Brazos a 90° golpeando atrás y adelante, contacto con el antepié." },
+  carrera: { ids: ['E317', 'E321', 'E328', 'E329', 'E330', 'E388', 'E349'], cue: "Tronco erguido y relajado, paso corto y rápido, aterrizando bajo el cuerpo. Brazos sueltos a 90°." },
+  cinta: { ids: ['E607', 'E608'], cue: "Mira al frente y no te agarres a la barra. Pisa en el centro de la cinta con pasos ligeros y regulares." },
+  thruster: { ids: ['E259'], cue: "Sentadilla frontal profunda y, al subir, usa la inercia para empujar la barra por encima de la cabeza hasta bloquear los codos." },
+  pushPress: { ids: ['E265', 'E266', 'E666'], cue: "Flexiona un poco las rodillas con el tronco vertical y empuja con las piernas para lanzar la barra arriba, bloqueando los codos." },
+  ohSquat: { ids: ['E295'], cue: "Barra sobre la cabeza con brazos bloqueados. Baja profundo con el pecho abierto y las rodillas siguiendo los pies." },
+  cleanPull: { ids: ['E292', 'E293'], cue: "Barra pegada a las piernas. Empuja el suelo, extiende cadera y rodillas con fuerza y encoge los hombros al final, con los brazos largos." },
+  powerClean: { ids: ['E260', 'E290', 'E308'], cue: "Tira de la barra pegada al cuerpo, extiende explosivo y baja bajo ella para recibirla en el rack con los codos adelantados." },
+  powerSnatch: { ids: ['E262', 'E294', 'E309', 'E296'], cue: "Agarre ancho. Extiende explosivo y lleva la barra arriba de un solo gesto, recibiéndola con los brazos bloqueados." },
+  wallBall: { ids: ['E273'], cue: "Sentadilla con el balón al pecho y, al subir, lánzalo a la marca de la pared. Recíbelo y baja de nuevo sin pausa." },
+  balonPecho: { ids: ['E354', 'E421'], cue: "Balón al pecho, paso firme y empuje explosivo hacia delante extendiendo codos y cadera a la vez." },
+  balonSobreCabeza: { ids: ['E356', 'E422'], cue: "Balón tras la cabeza con el abdomen firme. Lleva los brazos adelante y lánzalo con todo el tronco, sin arquear la espalda." },
+  balonScoop: { ids: ['E376'], cue: "Bisagra de cadera con el balón entre las piernas. Extiende cadera y rodillas con fuerza y lánzalo hacia arriba y atrás." },
+  remoErgometro: { ids: ['E316', 'E616', 'E326', 'E327'], cue: "Empuja primero con las piernas, después inclina el tronco y termina tirando con los brazos. Recupera en orden inverso, controlando." },
+  skiErg: { ids: ['E315', 'E324', 'E325'], cue: "Brazos arriba, baja las manos hacia las caderas con un movimiento de bisagra de cadera y rodillas. Tira con dorsales y core, no solo con los brazos." },
+  prensaGemelos: { ids: ['E208', 'E220'], cue: "Solo la parte delantera del pie en la plataforma, rodillas casi estiradas. Sube todo lo que puedas sobre las puntas y baja estirando el gemelo." },
+  colgado: { ids: ['E105', 'E051'], cue: "Agarre firme, cuerpo colgado. Deprime los omóplatos alejando los hombros de las orejas sin doblar los codos y suelta despacio." },
   /* NUEVOS:FIN */
 };
 

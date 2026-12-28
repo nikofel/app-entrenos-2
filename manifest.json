@@ -1,6 +1,6 @@
 {
-  "name": "Entrenos",
-  "short_name": "Entrenos",
+  "name": "manappger",
+  "short_name": "manappger",
   "description": "Planes de entrenamiento, registro y rangos de fuerza.",
   "start_url": "./",
   "display": "standalone",

@@ -145,7 +145,7 @@ function renderAuth(mode) {
   const registering = mode === 'register';
   root.innerHTML = `
     <div class="auth-hero">
-      <div class="logo">${ICONS.dumbbell}</div>
+      <div class="logo"><svg viewBox="0 0 100 100" width="76" height="76" role="img" aria-label="manappger"><rect width="100" height="100" rx="22" fill="#0B1430"/><polygon points="50,14 82,32 82,68 50,86 18,68 18,32" fill="#1E5BFF" stroke="#00D1FF" stroke-width="4" stroke-linejoin="round"/><path d="M33 64 V38 L50 54 L67 38 V64" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
       <h1>manappger</h1>
       <p class="muted">Tu plan, tus marcas y tu progreso, siempre contigo.</p>
     </div>

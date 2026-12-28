@@ -170,8 +170,12 @@ function renderAuth(mode) {
           <div class="roles">
             <label><input type="radio" name="role" value="student" checked> Alumno</label>
             <label><input type="radio" name="role" value="coach"> Entrenador</label>
+            <label><input type="radio" name="role" value="director"> Director/a</label>
           </div>
         </fieldset>
+        <label id="gymname-wrap" class="hidden">Nombre de tu gimnasio
+          <input type="text" id="gym-name-in" autocomplete="organization" maxlength="60" placeholder="Ej. BeOne Getafe">
+        </label>
         <label id="code-wrap">Código de tu entrenador (opcional)
           <input type="text" id="coach-code" autocomplete="off" placeholder="Te lo da tu entrenador">
         </label>` : ''}
@@ -186,9 +190,12 @@ function renderAuth(mode) {
 
   if (registering) {
     const wrap = document.getElementById('code-wrap');
+    const gw = document.getElementById('gymname-wrap');
     root.querySelectorAll('input[name=role]').forEach((r) => {
       r.addEventListener('change', () => {
-        wrap.classList.toggle('hidden', r.value === 'coach' && r.checked);
+        const v = document.querySelector('input[name=role]:checked').value;
+        wrap.classList.toggle('hidden', v !== 'student');
+        gw.classList.toggle('hidden', v !== 'director');
       });
     });
   }
@@ -218,9 +225,13 @@ async function handleLogin(email, password) {
 
 async function handleRegister(email, password) {
   const name = document.getElementById('name').value.trim();
-  const role = document.querySelector('input[name=role]:checked').value;
+  const chosen = document.querySelector('input[name=role]:checked').value;
+  const isDir = chosen === 'director';
+  const role = isDir ? 'coach' : chosen; // la cuenta nace como entrenador; al crear el gimnasio pasa a director/a
+  const gymName = isDir ? (document.getElementById('gym-name-in').value || '').trim() : '';
   const code = (document.getElementById('coach-code').value || '').trim();
   if (!name) throw new Error('Escribe tu nombre.');
+  if (isDir && gymName.length < 2) throw new Error('Escribe el nombre de tu gimnasio.');
 
   const { data, error } = await db.auth.signUp({
     email,
@@ -231,11 +242,21 @@ async function handleRegister(email, password) {
 
   // Si Supabase pide confirmar el correo, todavía no hay sesión.
   if (!data.session) {
+    if (isDir) { try { localStorage.setItem('pendingGym', gymName); } catch (e) {} }
     renderAuth('login');
     showMessage('msg', 'Cuenta creada. Revisa tu correo para confirmarla y luego entra.', 'ok');
     return;
   }
 
+  if (isDir) {
+    const r = await db.rpc('create_gym_as_director', { p_name: gymName });
+    if (r.error || r.data !== 'ok') {
+      try { localStorage.setItem('pendingGym', gymName); } catch (e) {}
+      await start();
+      showMessage('home-msg', r.error ? friendlyError(r.error) + ' (¿has ejecutado director.sql en Supabase?)' : (DIR_MSG[r.data] || 'No he podido crear el gimnasio.'));
+      return;
+    }
+  }
   // Alumno con código: lo vinculamos a su entrenador.
   if (role === 'student' && code) {
     const { error: linkError } = await db.from('profiles').update({ coach_id: code }).eq('id', data.user.id);
@@ -2935,6 +2956,7 @@ function openReportSheet(studentId, studentName) {
 
 // ---------- gimnasios: entrenador y director/a ----------
 const gymSqlHint = ' (¿has ejecutado el archivo gimnasios.sql en Supabase?)';
+const DIR_MSG = { nombre_corto: 'Escribe el nombre del gimnasio.', ya_director: 'Ya eres director/a de un gimnasio.', solo_entrenadores: 'Esta cuenta no puede crear un gimnasio.', ya_en_gimnasio: 'Ya perteneces a un gimnasio. Sal de él para crear uno propio.', tiene_alumnos: 'Esta cuenta ya tiene alumnos, así que no puede pasar a director/a. Crea una cuenta nueva de director/a.' };
 const GYM_MSG = { no_existe: 'No encuentro ningún gimnasio con ese código. Revísalo.', solo_entrenadores: 'Solo los entrenadores pueden unirse a un gimnasio.' };
 async function loadGymBox() {
   const box = document.getElementById('gym-box');
@@ -2956,7 +2978,27 @@ async function loadGymBox() {
   }
   box.innerHTML = `<details class="card invite"><summary>Unirme a un gimnasio</summary>
     <p class="muted">Pídele a la dirección de tu gimnasio su código de 6 letras y escríbelo aquí.</p>
-    <form id="gym-form" novalidate><input type="text" id="gym-code-in" maxlength="8" autocapitalize="characters" autocomplete="off" placeholder="Código del gimnasio"><div id="gym-msg" class="msg hidden"></div><button type="submit" class="primary" id="gym-go">Unirme</button></form></details>`;
+    <form id="gym-form" novalidate><input type="text" id="gym-code-in" maxlength="8" autocapitalize="characters" autocomplete="off" placeholder="Código del gimnasio"><div id="gym-msg" class="msg hidden"></div><button type="submit" class="primary" id="gym-go">Unirme</button></form></details>
+    <div class="card" id="gym-create-card"><p class="eyebrow">¿Diriges un gimnasio?</p><p class="muted">Crea tu gimnasio y entra al panel de dirección. Verás cuántos alumnos tiene cada entrenador, cuántos días a la semana entrenan y cuántos planes envía cada uno (nunca el contenido). Solo para cuentas sin alumnos.</p>
+    <form id="gym-create-form" novalidate><input type="text" id="gym-create-in" maxlength="60" autocomplete="off" placeholder="Nombre de tu gimnasio"><div id="gym-create-msg" class="msg hidden"></div><button type="submit" class="secondary" id="gym-create-go">Crear mi gimnasio</button></form></div>`;
+  const doCreate = async (nm) => {
+    const r = await db.rpc('create_gym_as_director', { p_name: nm });
+    if (r.error) return friendlyError(r.error) + ' (¿has ejecutado director.sql en Supabase?)';
+    if (r.data !== 'ok') return DIR_MSG[r.data] || 'No he podido crear el gimnasio.';
+    try { localStorage.removeItem('pendingGym'); } catch (e) {}
+    start();
+    return null;
+  };
+  let pend = ''; try { pend = localStorage.getItem('pendingGym') || ''; } catch (e) {}
+  if (pend) document.getElementById('gym-create-in').value = pend;
+  document.getElementById('gym-create-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const v = document.getElementById('gym-create-in').value.trim();
+    if (v.length < 2) return showMessage('gym-create-msg', 'Escribe el nombre del gimnasio.');
+    const btn = document.getElementById('gym-create-go'); setBusy(btn, true, 'Creando…');
+    const err = await doCreate(v);
+    if (err) { setBusy(btn, false, 'Crear mi gimnasio'); showMessage('gym-create-msg', err); }
+  });
   document.getElementById('gym-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const v = document.getElementById('gym-code-in').value.trim();
@@ -2970,6 +3012,7 @@ async function loadGymBox() {
   });
 }
 
+function fmtWk(n) { return (Math.round(n * 10) / 10).toString().replace('.', ','); }
 function directorMetrics(data, ym) {
   const [y, m] = ym.split('-').map(Number);
   const dim = new Date(y, m, 0).getDate();
@@ -2982,17 +3025,19 @@ function directorMetrics(data, ym) {
     const students = (c.students || []).map((s) => {
       const days = (s.dates || []).length;
       const idle = s.last ? dayNum(refDay) - dayNum(s.last) >= 7 : true;
-      return { ...s, days, constant: days >= target, active: days > 0, idle };
+      const perWeek = days / (elapsed / 7);
+      return { ...s, days, perWeek, constant: days >= target, active: days > 0, idle };
     });
     const n = students.length;
     const sum = (f) => students.reduce((t, s) => t + f(s), 0);
-    return { ...c, students, n, active: sum((s) => (s.active ? 1 : 0)), constant: sum((s) => (s.constant ? 1 : 0)), idle: sum((s) => (s.idle ? 1 : 0)),
+    return { ...c, students, n, active: sum((s) => (s.active ? 1 : 0)), constant: sum((s) => (s.constant ? 1 : 0)), idle: sum((s) => (s.idle ? 1 : 0)), noPlan: sum((s) => (s.has_plan ? 0 : 1)),
       avg: n ? sum((s) => s.days) / n : 0, prs: sum((s) => Number(s.prs || 0)), pct: n ? Math.round(sum((s) => (s.constant ? 1 : 0)) / n * 100) : 0 };
   }).sort((p, q) => q.pct - p.pct || q.avg - p.avg);
   const all = coaches.flatMap((c) => c.students);
   const N = all.length;
   return { coaches, target, N, active: all.filter((s) => s.active).length, constant: all.filter((s) => s.constant).length, idle: all.filter((s) => s.idle).length,
-    avg: N ? all.reduce((t, s) => t + s.days, 0) / N : 0, prs: all.reduce((t, s) => t + Number(s.prs || 0), 0) };
+    avg: N ? all.reduce((t, s) => t + s.days, 0) / N : 0, prs: all.reduce((t, s) => t + Number(s.prs || 0), 0),
+    plans: coaches.reduce((t, c) => t + Number(c.plans_period || 0), 0), noPlan: all.filter((s) => !s.has_plan).length };
 }
 
 async function renderDirector(profile) {
@@ -3025,14 +3070,15 @@ async function renderDirector(profile) {
         <div class="tile"><b>${M.coaches.length}</b><span>Entrenadores</span></div>
         <div class="tile"><b>${M.N}</b><span>Alumnos</span></div>
         <div class="tile good"><b>${pctAll}<small>%</small></b><span>Constantes</span></div>
-        <div class="tile"><b>${fmtNum(M.avg)}</b><span>Días/alumno</span></div>
+        <div class="tile"><b>${M.plans}</b><span>Planes enviados</span></div>
       </div>
       <p class="muted">Constante = al menos 2 días de entreno por semana (${M.target} ${M.target === 1 ? 'día' : 'días'} en este periodo). ${M.idle} ${M.idle === 1 ? 'alumno lleva' : 'alumnos llevan'} 7 días o más sin entrenar.</p>
       <section><h2 class="sec">Constancia por entrenador</h2>
         ${M.coaches.map((c) => `<details class="ex"><summary>${avatarHtml(c.name, c.avatar_url)}<span class="ex-name">${esc(c.name || 'Entrenador')}</span><span class="pill pct">${c.pct}%</span></summary>
           <div class="ex-body">
-            <div class="mini-stats"><span><b>${c.n}</b> alumnos</span><span><b>${c.active}</b> activos</span><span><b>${fmtNum(c.avg)}</b> días de media</span><span><b>${c.prs}</b> récords</span><span><b>${c.idle}</b> parados 7+ días</span></div>
-            ${c.students.length ? `<div class="list">${[...c.students].sort((p, q) => q.days - p.days).map((s) => `<div class="list-row">${avatarHtml(s.name, s.avatar_url)}<div class="grow"><strong>${esc(s.name || 'Sin nombre')}</strong><span class="muted">${s.last ? 'Último entreno ' + esc(shortDate(s.last)) : 'Aún sin entrenos'}</span></div><span class="pill ${s.constant ? 'ok' : s.idle ? 'bad' : ''}">${s.days} ${s.days === 1 ? 'día' : 'días'}</span></div>`).join('')}</div>` : '<p class="muted">Todavía no tiene alumnos.</p>'}
+            <div class="mini-stats"><span><b>${c.n}</b> alumnos</span><span><b>${c.active}</b> activos</span><span><b>${fmtWk(c.n ? c.students.reduce((t, s) => t + s.perWeek, 0) / c.n : 0)}</b> días/semana de media</span><span><b>${c.plans_period || 0}</b> ${Number(c.plans_period) === 1 ? 'plan enviado' : 'planes enviados'} este periodo</span><span><b>${c.idle}</b> parados 7+ días</span>${c.noPlan ? `<span><b>${c.noPlan}</b> sin plan</span>` : ''}</div>
+            <p class="muted">${c.last_plan ? 'Último plan enviado el ' + esc(shortDate(c.last_plan)) : 'Todavía no ha enviado ningún plan'}. Solo ves cuántos planes envía, no su contenido.</p>
+            ${c.students.length ? `<div class="list">${[...c.students].sort((p, q) => q.days - p.days).map((s) => `<div class="list-row">${avatarHtml(s.name, s.avatar_url)}<div class="grow"><strong>${esc(s.name || 'Sin nombre')}</strong><span class="muted">${fmtWk(s.perWeek)} días/semana · ${s.last ? 'último entreno ' + esc(shortDate(s.last)) : 'aún sin entrenos'}${s.has_plan ? '' : ' · sin plan'}</span></div><span class="pill ${s.constant ? 'ok' : s.idle ? 'bad' : ''}">${s.days} ${s.days === 1 ? 'día' : 'días'}</span></div>`).join('')}</div>` : '<p class="muted">Todavía no tiene alumnos.</p>'}
           </div></details>`).join('')}
       </section>
       <button type="button" class="primary" id="dir-pdf">📄 Informe de constancia en PDF</button>
@@ -3088,7 +3134,7 @@ async function buildGymReportPdf(cur) {
   doc.setFontSize(9); doc.setTextColor(GREY);
   doc.text(doc.splitTextToSize(`Constante = al menos 2 días de entreno por semana (${M.target} ${M.target === 1 ? 'día' : 'días'} en este periodo). Parados = 7 días o más sin entrenar: ${M.idle}.`, W - 2 * MG), MG, y); y += 11;
   doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5); doc.setTextColor(INK); doc.text('Constancia por entrenador', MG, y); doc.setFillColor(LIME); doc.rect(MG, y + 1.6, 12, 1, 'F'); y += 9;
-  const cols = [['Entrenador', MG], ['Alumnos', 88], ['Activos', 108], ['Constantes', 128], ['Días/alumno', 152], ['Récords', 176]];
+  const cols = [['Entrenador', MG], ['Alumnos', 88], ['Activos', 108], ['Constantes', 128], ['Días/alumno', 152], ['Planes', 176]];
   doc.setFillColor('#F1F4F9'); doc.rect(MG, y - 4.5, W - 2 * MG, 7, 'F'); doc.setFontSize(8.5); doc.setTextColor(GREY);
   cols.forEach(([t, x]) => doc.text(t, x, y));
   y += 7;
@@ -3096,7 +3142,7 @@ async function buildGymReportPdf(cur) {
     ensure(8); doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(INK);
     doc.text(pdfTxt(c.name).slice(0, 34), MG, y); doc.text(String(c.n), 88, y); doc.text(String(c.active), 108, y);
     doc.setFont('helvetica', 'bold'); doc.text(c.pct + '%  (' + c.constant + ')', 128, y); doc.setFont('helvetica', 'normal');
-    doc.text(f1(c.avg), 152, y); doc.text(String(c.prs), 176, y);
+    doc.text(f1(c.avg), 152, y); doc.text(String(c.plans_period || 0), 176, y);
     doc.setDrawColor('#E3E7EE'); doc.setLineWidth(0.2); doc.line(MG, y + 2.4, W - MG, y + 2.4); y += 7;
   });
   y += 6;

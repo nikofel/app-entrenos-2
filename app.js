@@ -298,7 +298,7 @@ async function renderHome(user) {
   const isCoach = profile.role === 'coach';
   root.innerHTML = `
     <header class="hello">
-      ${avatarHtml(profile.name, profile.avatar_url, 'big')}
+      <button type="button" class="avatar-btn" id="go-me" aria-label="Mi perfil">${avatarHtml(profile.name, profile.avatar_url, 'big')}</button>
       <div>
         <p class="muted">${greeting()} 👋</p>
         <h1>${esc((profile.name || 'bienvenido').split(' ')[0])}</h1>
@@ -309,6 +309,7 @@ async function renderHome(user) {
     <button type="button" class="link" id="logout">Cerrar sesión (${esc(user.email)})</button>
   `;
   document.getElementById('logout').addEventListener('click', logout);
+  document.getElementById('go-me').addEventListener('click', () => (profile.role === 'student' ? renderProfile() : renderStaffProfile(profile)));
 
   if (profile.role === 'director') { hideNav(); await renderDirector(profile); }
   else if (isCoach) await renderCoach(profile);
@@ -2328,11 +2329,11 @@ async function fetchRanks(studentId, bw, sex) {
 // ===== Evolución del alumno (resumen + minigráficas por ejercicio) =====
 function sparkSvg(values) {
   const w = 96, h = 30, pad = 3;
-  if (values.length < 2) return '<svg class="spark" viewBox="0 0 96 30" aria-hidden="true"><circle cx="48" cy="15" r="3" fill="#C6F135"/></svg>';
+  if (values.length < 2) return '<svg class="spark" viewBox="0 0 96 30" aria-hidden="true"><circle cx="48" cy="15" r="3" fill="currentColor"/></svg>';
   const min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
   const pts = values.map((v, i) => [pad + (i * (w - 2 * pad)) / (values.length - 1), h - pad - ((v - min) / span) * (h - 2 * pad)]);
   const last = pts[pts.length - 1];
-  return `<svg class="spark" viewBox="0 0 96 30" aria-hidden="true"><polyline points="${pts.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}" fill="none" stroke="#C6F135" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3.2" fill="#C6F135"/></svg>`;
+  return `<svg class="spark" viewBox="0 0 96 30" aria-hidden="true"><polyline points="${pts.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3.2" fill="currentColor"/></svg>`;
 }
 
 function scoreLabel(type, v) {
@@ -2508,6 +2509,84 @@ async function loadMeasures(boxId, studentId, editable) {
   });
 }
 
+// ---------- tema claro / oscuro ----------
+function currentThemeMode() { try { return localStorage.getItem('tema') || 'oscuro'; } catch (e) { return 'oscuro'; } }
+function applyTheme(mode) {
+  try { localStorage.setItem('tema', mode); } catch (e) {}
+  const light = mode === 'claro' || (mode === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches);
+  document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', light ? '#F3F5F8' : '#0F141B');
+}
+function themeCardHtml() {
+  const m = currentThemeMode();
+  const b = (v, t) => `<button type="button" data-tema="${v}" class="${m === v ? 'on' : ''}">${t}</button>`;
+  return `<div class="card"><p class="eyebrow">Apariencia</p><div class="theme-seg">${b('oscuro', 'Oscuro')}${b('claro', 'Claro')}${b('auto', 'Automático')}</div></div>`;
+}
+function bindThemeCard() {
+  document.querySelectorAll('[data-tema]').forEach((btn) => btn.addEventListener('click', () => {
+    applyTheme(btn.dataset.tema);
+    document.querySelectorAll('[data-tema]').forEach((x) => x.classList.toggle('on', x === btn));
+  }));
+}
+
+// ---------- perfil del entrenador / director ----------
+async function renderStaffProfile(profile) {
+  hideNav();
+  const isDir = profile.role === 'director';
+  root.innerHTML = `
+    <div class="top"><button type="button" class="link" id="sp-back">‹ Volver</button><h1>Mi perfil</h1></div>
+    <div class="card photo-card">
+      <div id="p-avatar">${avatarHtml(me.name, me.avatar_url, 'xl')}</div>
+      <div class="photo-btns">
+        <label class="secondary filebtn">Elegir foto<input type="file" id="p-photo" accept="image/*" hidden></label>
+        <button type="button" class="link" id="p-photo-del" ${me.avatar_url ? '' : 'hidden'}>Quitar foto</button>
+      </div>
+      <p class="muted">${isDir ? 'Dirección del gimnasio' : 'Entrenador'}</p>
+      <div id="ph-msg" class="msg hidden"></div>
+    </div>
+    ${isDir ? '' : '<div id="gym-box"></div>'}
+    <form class="card" id="profile-form" novalidate>
+      <label>Nombre<input type="text" id="p-name" value="${esc(me.name || '')}" autocomplete="name"></label>
+      <div id="p-msg" class="msg hidden"></div>
+      <button type="submit" class="primary" id="p-save">Guardar</button>
+    </form>
+    ${themeCardHtml()}
+    <button type="button" class="link" id="logout">Cerrar sesión</button>`;
+  document.getElementById('sp-back').addEventListener('click', () => start());
+  document.getElementById('logout').addEventListener('click', logout);
+  bindThemeCard();
+  if (!isDir) loadGymBox();
+  const savePhoto = async (value) => {
+    const { error } = await db.from('profiles').update({ avatar_url: value }).eq('id', me.id);
+    if (error) return showMessage('ph-msg', friendlyError(error) + ' (¿has ejecutado el archivo foto-perfil.sql en Supabase?)');
+    me = { ...me, avatar_url: value };
+    document.getElementById('p-avatar').innerHTML = avatarHtml(me.name, value, 'xl');
+    document.getElementById('p-photo-del').hidden = !value;
+    showMessage('ph-msg', value ? 'Foto guardada ✓' : 'Foto quitada ✓', 'ok');
+  };
+  document.getElementById('p-photo').addEventListener('change', async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    if (!/^image\//.test(file.type)) return showMessage('ph-msg', 'Elige un archivo de imagen.');
+    try { await savePhoto(await resizeImageFile(file, 192)); } catch (e) { showMessage('ph-msg', e.message || 'No he podido usar esa foto.'); }
+    event.target.value = '';
+  });
+  document.getElementById('p-photo-del').addEventListener('click', () => savePhoto(null));
+  document.getElementById('profile-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const name = document.getElementById('p-name').value.trim();
+    if (!name) return showMessage('p-msg', 'Escribe tu nombre.');
+    const button = document.getElementById('p-save');
+    setBusy(button, true, 'Guardando…');
+    const { error } = await db.from('profiles').update({ name }).eq('id', me.id);
+    setBusy(button, false, 'Guardar');
+    if (error) return showMessage('p-msg', friendlyError(error));
+    me = { ...me, name };
+    showMessage('p-msg', 'Perfil guardado ✓', 'ok');
+  });
+}
+
 async function renderProfile() {
   showNav('profile');
   root.innerHTML = `
@@ -2535,8 +2614,10 @@ async function renderProfile() {
       <div id="p-msg" class="msg hidden"></div>
       <button type="submit" class="primary" id="p-save">Guardar</button>
     </form>
+    ${themeCardHtml()}
     <button type="button" class="link" id="logout">Cerrar sesión</button>`;
   document.getElementById('logout').addEventListener('click', logout);
+  bindThemeCard();
   loadMeasures('meas-box', me.id, true);
   const savePhoto = async (value) => {
     const { error } = await db.from('profiles').update({ avatar_url: value }).eq('id', me.id);

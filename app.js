@@ -3,6 +3,14 @@
 const SUPABASE_URL = 'https://mxzldwqtorpnwhokkurw.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_su7cRiw62-gmGp-bNhYuHA_xyo8iSKJ'; // clave pública, pensada para ir en la app
 
+const INVITE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+let INVITE_CODE = '';
+try {
+  const c = new URLSearchParams(location.search).get('c');
+  if (c && INVITE_RE.test(c)) { INVITE_CODE = c; localStorage.setItem('inviteCode', c); }
+  else INVITE_CODE = localStorage.getItem('inviteCode') || '';
+  if (c) history.replaceState(null, '', location.pathname + location.hash);
+} catch (e) { /* nada */ }
 const RECOVERY_LINK = /type=recovery/.test(location.hash);
 const LINK_ERROR = /error_code=otp_expired|error_description=/.test(location.hash);
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -182,7 +190,8 @@ function renderAuth(mode) {
           <input type="text" id="gym-name-in" autocomplete="organization" maxlength="60" placeholder="Ej. BeOne Getafe">
         </label>
         <label id="code-wrap">Código de tu entrenador (opcional)
-          <input type="text" id="coach-code" autocomplete="off" placeholder="Te lo da tu entrenador">
+          <input type="text" id="coach-code" autocomplete="off" placeholder="Te lo da tu entrenador" value="${esc(INVITE_CODE)}">
+          ${INVITE_CODE ? '<span class="muted" style="font-size:12px">Ya está puesto con tu enlace de invitación ✓</span>' : ''}
         </label>` : ''}
       <div id="msg" class="msg hidden"></div>
       <button type="submit" class="primary" id="submit">${registering ? 'Crear cuenta' : 'Entrar'}</button>
@@ -278,6 +287,61 @@ function renderNewPassword() {
     await start();
   });
 }
+
+function openFeedback() {
+  closeSheet();
+  const bg = document.createElement('div');
+  bg.id = 'sheet'; bg.className = 'sheet-bg';
+  bg.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="Enviar sugerencia">
+      <button type="button" class="sheet-x" aria-label="Cerrar">✕</button>
+      <h2 class="sheet-title">Enviar sugerencia</h2>
+      <p class="muted">¿Algo falla, no se entiende o echas algo en falta? Cuéntanoslo.</p>
+      <form id="fb-form" class="stack" novalidate>
+        <label>Tipo<select id="fb-kind"><option>Algo no funciona</option><option>Idea o mejora</option><option>Otra cosa</option></select></label>
+        <label>Mensaje<textarea id="fb-body" rows="4" maxlength="1500" placeholder="Escribe aquí…"></textarea></label>
+        <div id="fb-msg" class="msg hidden"></div>
+        <button type="submit" class="primary big" id="fb-send">Enviar</button>
+      </form>
+    </div>`;
+  document.body.appendChild(bg); document.body.classList.add('sheet-open');
+  bg.addEventListener('click', (e) => { if (e.target === bg || e.target.closest('.sheet-x')) closeSheet(); });
+  bg.querySelector('#fb-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = bg.querySelector('#fb-body').value.trim();
+    if (body.length < 5) return showMessage('fb-msg', 'Escribe un poco más para que lo entendamos.');
+    const btn = bg.querySelector('#fb-send'); setBusy(btn, true, 'Enviando…');
+    const { error } = await db.from('feedback').insert({ kind: bg.querySelector('#fb-kind').value, body, role: me && me.role, app_version: APP_BUILD, user_agent: String(navigator.userAgent).slice(0, 200) });
+    setBusy(btn, false, 'Enviar');
+    if (error) return showMessage('fb-msg', friendlyError(error) + ' (¿has ejecutado invitaciones-y-sugerencias.sql en Supabase?)');
+    showMessage('fb-msg', '¡Gracias! Lo hemos recibido.', 'ok');
+    bg.querySelector('#fb-body').value = '';
+    setTimeout(closeSheet, 1400);
+  });
+}
+
+// ---------- aviso de versión nueva ----------
+const APP_BUILD = 'b1';
+function hashText(t) { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h; }
+let baseHash = null, updShown = false;
+async function checkUpdate() {
+  if (updShown) return;
+  try {
+    if (baseHash === null) { const r0 = await fetch('./app.js', { cache: 'force-cache' }); baseHash = hashText(await r0.text()); return; }
+    const r = await fetch('./app.js?v=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    if (hashText(await r.text()) === baseHash) return;
+    updShown = true;
+    const bar = document.createElement('div');
+    bar.className = 'upd-bar';
+    bar.innerHTML = '<span>Hay una versión nueva</span><button type="button" id="upd-go">Actualizar</button>';
+    document.body.appendChild(bar);
+    bar.querySelector('#upd-go').addEventListener('click', () => location.reload());
+  } catch (e) { /* sin conexión: no pasa nada */ }
+}
+setTimeout(checkUpdate, 3000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+setInterval(checkUpdate, 5 * 60 * 1000);
 
 async function handleLogin(email, password) {
   const { error } = await db.auth.signInWithPassword({ email, password });
@@ -474,7 +538,9 @@ async function renderCoach(profile) {
     </section>
     <details class="card invite">
       <summary>Invitar a un alumno</summary>
-      <p class="muted">Pásale este código. Lo escribirá al crear su cuenta.</p>
+      <p class="muted">Pásale este enlace: al abrirlo, el código ya va puesto cuando cree su cuenta.</p>
+      <button type="button" class="primary" id="share-invite">Compartir enlace de invitación</button>
+      <p class="muted" style="margin-top:12px">Si prefieres, también puede escribir el código a mano:</p>
       <div class="code" id="coach-code">${esc(profile.id)}</div>
       <button type="button" class="secondary" id="copy">Copiar código</button>
     </details>
@@ -487,6 +553,12 @@ async function renderCoach(profile) {
   loadStudentNotesPanel();
   document.getElementById('go-weekly').addEventListener('click', renderWeekly);
 
+  document.getElementById('share-invite').addEventListener('click', async (event) => {
+    const url = location.origin + location.pathname + '?c=' + profile.id;
+    const text = 'Te invito a entrenar conmigo en manappger. Crea tu cuenta aquí (mi código ya va puesto): ' + url;
+    try { if (navigator.share) { await navigator.share({ title: 'manappger', text }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(text); event.target.textContent = 'Enlace copiado ✓ Pégalo en WhatsApp'; } catch (e) { event.target.textContent = url; }
+  });
   document.getElementById('copy').addEventListener('click', async (event) => {
     try {
       await navigator.clipboard.writeText(profile.id);
@@ -510,7 +582,7 @@ async function renderCoach(profile) {
   }
   document.getElementById('st-students').textContent = data.length;
   if (!data.length) {
-    box.innerHTML = `<div class="empty"><strong>Aún no tienes alumnos</strong><p class="muted">Abre “Invitar a un alumno”, copia tu código y pásaselo. Cuando se registre, aparecerá aquí.</p></div>`;
+    box.innerHTML = `<div class="empty"><strong>Aún no tienes alumnos</strong><p class="muted">Abre “Invitar a un alumno” y comparte el enlace. Cuando se registre, aparecerá aquí.</p></div>`;
     return;
   }
   box.innerHTML = data.map((s) => `
@@ -3156,7 +3228,9 @@ async function renderStaffProfile(profile) {
       <button type="submit" class="primary" id="p-save">Guardar</button>
     </form>
     ${themeCardHtml()}
+    <button type="button" class="secondary" id="fb-open">Enviar sugerencia</button>
     <button type="button" class="link" id="logout">Cerrar sesión</button>`;
+  document.getElementById('fb-open').addEventListener('click', openFeedback);
   document.getElementById('sp-back').addEventListener('click', () => start());
   document.getElementById('logout').addEventListener('click', logout);
   bindThemeCard();
@@ -3221,7 +3295,9 @@ async function renderProfile() {
     <div id="badges-box"></div>
     <button type="button" class="secondary" id="share-prog">Compartir mi progreso</button>
     ${themeCardHtml()}
+    <button type="button" class="secondary" id="fb-open">Enviar sugerencia</button>
     <button type="button" class="link" id="logout">Cerrar sesión</button>`;
+  document.getElementById('fb-open').addEventListener('click', openFeedback);
   document.getElementById('logout').addEventListener('click', logout);
   bindThemeCard();
   fillBadges(document.getElementById('badges-box'));
@@ -4117,7 +4193,8 @@ async function start() {
   recoveryPending = false;
   if (data.session) await renderHome(data.session.user);
   else {
-    renderAuth('login');
+    renderAuth(INVITE_CODE && !localStorage.getItem('inviteSeen') ? 'register' : 'login');
+    try { if (INVITE_CODE) localStorage.setItem('inviteSeen', '1'); } catch (e) { /* nada */ }
     if (LINK_ERROR) { showMessage('msg', 'Ese enlace ha caducado o ya se usó. Pulsa "¿Has olvidado tu contraseña?" para pedir otro.'); try { history.replaceState(null, '', location.pathname); } catch (e) { /* nada */ } }
   }
 }

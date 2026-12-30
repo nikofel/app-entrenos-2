@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0F141B">
+<meta name="theme-color" content="#0E0E10">
 <title>manappger</title>
 <link rel="manifest" href="manifest.json">
-<link rel="icon" href="icon-192-v2.png">
-<link rel="apple-touch-icon" href="apple-touch-icon-v2.png">
+<link rel="icon" href="icon-192-v4.png">
+<link rel="apple-touch-icon" href="apple-touch-icon-v4.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="manappger">
@@ -482,16 +482,16 @@ summary .avatar { width: 34px; height: 34px; font-size: 13px; flex: none; }
 @keyframes arta { 0%, 12% { opacity: 1; } 42%, 62% { opacity: 0; } 92%, 100% { opacity: 1; } }
 .artview { margin: 6px 0 0; text-align: center; font-size: 12px; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .artstage .fb { animation: none; opacity: 0; } .artstage { cursor: pointer; } }
-/* ===== Temas: oscuro (grafito + azul) y claro (blanco + azul marino) ===== */
+/* ===== Temas: oscuro (negro + rojo deportivo) y claro (crema + rojo) ===== */
 :root, html[data-theme="dark"] {
-  --bg: #0F141B; --card: #161D26; --line: #263140; --field: #1C2430; --field-line: #2F3B4C;
-  --text: #E8EDF3; --text-2: #C9D2DD; --muted: #9BA7B6; --accent: #5B8DEF; --on-accent: #0B1220;
-  --accent-2: #5EEAD4; --ok: #6BE675; --nav-bg: rgba(15,20,27,.9); color-scheme: dark;
+  --bg: #0E0E10; --card: #1A1A1D; --line: #2C2C31; --field: #242427; --field-line: #3A3A40;
+  --text: #F2F0EF; --text-2: #D6D1CF; --muted: #A29B98; --accent: #E02419; --on-accent: #FFFFFF;
+  --accent-2: #F5C542; --ok: #6BE675; --nav-bg: rgba(14,14,16,.9); color-scheme: dark;
 }
 html[data-theme="light"] {
-  --bg: #F3F5F8; --card: #FFFFFF; --line: #DDE2EA; --field: #EEF1F6; --field-line: #C9D1DC;
-  --text: #16202C; --text-2: #2F3B4A; --muted: #586577; --accent: #1F4FBF; --on-accent: #FFFFFF;
-  --accent-2: #0F766E; --ok: #15803D; --nav-bg: rgba(255,255,255,.92); color-scheme: light;
+  --bg: #F6F4F3; --card: #FFFFFF; --line: #E6E0DE; --field: #F0EBE9; --field-line: #D6CDCA;
+  --text: #1A1414; --text-2: #3A2F2D; --muted: #6B5F5C; --accent: #D61F14; --on-accent: #FFFFFF;
+  --accent-2: #B45309; --ok: #15803D; --nav-bg: rgba(255,255,255,.92); color-scheme: light;
 }
 html, body { background: var(--bg) !important; }
 body { background-image: none !important; }

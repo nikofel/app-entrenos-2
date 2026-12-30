@@ -145,7 +145,7 @@ function renderAuth(mode) {
   const registering = mode === 'register';
   root.innerHTML = `
     <div class="auth-hero">
-      <div class="logo"><svg viewBox="0 0 100 100" width="76" height="76" role="img" aria-label="manappger"><rect width="100" height="100" rx="22" fill="#0B1430"/><polygon points="50,14 82,32 82,68 50,86 18,68 18,32" fill="#1E5BFF" stroke="#00D1FF" stroke-width="4" stroke-linejoin="round"/><path d="M33 64 V38 L50 54 L67 38 V64" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="logo"><svg width="76" height="76" role="img" aria-label="manappger" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="#0E0E10"/><g transform="rotate(-35 50 50)"><rect x="8" y="47" width="84" height="6" rx="3" fill="#9A9390"/><rect x="36" y="46" width="28" height="8" fill="#C9C3C0"/><rect x="39" y="46" width="1.5" height="8" fill="#6B5F5C"/><rect x="42" y="46" width="1.5" height="8" fill="#6B5F5C"/><rect x="56.5" y="46" width="1.5" height="8" fill="#6B5F5C"/><rect x="59.5" y="46" width="1.5" height="8" fill="#6B5F5C"/><rect x="26" y="24" width="9" height="52" rx="3" fill="#E02419"/><rect x="65" y="24" width="9" height="52" rx="3" fill="#E02419"/><rect x="18" y="31" width="7" height="38" rx="2.5" fill="#F5C542"/><rect x="75" y="31" width="7" height="38" rx="2.5" fill="#F5C542"/><rect x="12" y="38" width="5" height="24" rx="2" fill="#F2F0EF"/><rect x="83" y="38" width="5" height="24" rx="2" fill="#F2F0EF"/></g></svg></div>
       <h1>manappger</h1>
       <p class="muted">Tu plan, tus marcas y tu progreso, siempre contigo.</p>
     </div>
@@ -1614,7 +1614,7 @@ function weeklyText(W) {
 async function buildWeeklyPdf(W) {
   const JsPDF = await loadJsPdf();
   const doc = new JsPDF({ unit: 'mm', format: 'a4' });
-  const Wd = 210, M = 14, INK = '#0F141B', BLUE = '#5B8DEF', GREY = '#5B6575';
+  const Wd = 210, M = 14, INK = '#0E0E10', BLUE = '#E02419', GREY = '#5B6575';
   const range = shortDate(W.week[0]) + ' - ' + shortDate(W.week[6]);
   let y = 0;
   const header = () => { doc.setFillColor(INK); doc.rect(0, 0, Wd, 38, 'F'); doc.setFillColor(BLUE); doc.rect(0, 38, Wd, 1.4, 'F'); doc.setFont('helvetica', 'bold'); doc.setTextColor(BLUE); doc.setFontSize(9); doc.text('RESUMEN SEMANAL', M, 13); doc.setTextColor('#FFFFFF'); doc.setFontSize(22); doc.text(pdfTxt(me.name || 'Entrenador'), M, 25); doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.setTextColor('#B8C0CF'); doc.text(pdfTxt(range), M, 33); };
@@ -2254,7 +2254,7 @@ async function buildSummary(dayId, secs) {
 function confettiBurst(canvas) {
   if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const ctx = canvas.getContext('2d'); const W = canvas.width = canvas.clientWidth * 2, H = canvas.height = canvas.clientHeight * 2;
-  const cols = ['#5B8DEF', '#5EEAD4', '#F5C542', '#FF6B57', '#FFFFFF', '#C084FC'];
+  const cols = ['#E02419', '#F5C542', '#FFFFFF', '#FF6B57', '#FFFFFF', '#C084FC'];
   const ps = Array.from({ length: 140 }, () => ({ x: W / 2, y: H * 0.38, vx: (Math.random() - 0.5) * 26, vy: -Math.random() * 26 - 6, r: Math.random() * 8 + 5, c: cols[Math.floor(Math.random() * cols.length)], a: Math.random() * 6, va: (Math.random() - 0.5) * 0.4 }));
   let t = 0;
   const step = () => {
@@ -2302,8 +2302,8 @@ function showCelebration(sm) {
 }
 async function shareCard(d) {
   const W = 1080, H = 1350; const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d');
-  const bg = c.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#0B1430'); bg.addColorStop(1, '#0F141B'); c.fillStyle = bg; c.fillRect(0, 0, W, H);
-  c.fillStyle = '#1E5BFF'; c.globalAlpha = 0.18; c.beginPath(); c.arc(W - 120, 160, 360, 0, 7); c.fill(); c.globalAlpha = 1;
+  const bg = c.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#140A0A'); bg.addColorStop(1, '#0E0E10'); c.fillStyle = bg; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#E02419'; c.globalAlpha = 0.18; c.beginPath(); c.arc(W - 120, 160, 360, 0, 7); c.fill(); c.globalAlpha = 1;
   const f = (w, s) => { c.font = w + ' ' + s + 'px Inter, system-ui, -apple-system, sans-serif'; };
   c.textAlign = 'left'; c.fillStyle = '#9AAAD6'; f(700, 38); c.fillText('manappger', 80, 120);
   c.fillStyle = '#FFFFFF'; f(800, 92); c.fillText(d.title, 80, 300);
@@ -2314,7 +2314,7 @@ async function shareCard(d) {
   if (d.streak) { c.fillStyle = '#F5C542'; f(800, 64); c.fillText(d.streak + (d.streak === 1 ? ' día' : ' días') + ' de racha', 80, y); y += 100; }
   if (d.level >= 0) { c.fillStyle = levelColor(d.level); c.beginPath(); c.arc(130, y + 6, 40, 0, 7); c.fill(); c.fillStyle = '#FFFFFF'; f(800, 60); c.fillText('Nivel ' + levelName(d.level), 200, y + 28); y += 110; }
   (d.lines || []).forEach((t) => { c.fillStyle = '#E8EDF3'; f(600, 46); c.fillText(t.length > 38 ? t.slice(0, 37) + '…' : t, 80, y + 20); y += 80; });
-  c.fillStyle = '#5B8DEF'; f(700, 40); c.fillText('Entrena con manappger', 80, H - 90);
+  c.fillStyle = '#E02419'; f(700, 40); c.fillText('Entrena con manappger', 80, H - 90);
   const blob = await new Promise((res) => cv.toBlob(res, 'image/png'));
   if (!blob) return;
   const file = new File([blob], 'manappger.png', { type: 'image/png' });
@@ -2969,7 +2969,7 @@ function applyTheme(mode) {
   const light = mode === 'claro' || (mode === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches);
   document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', light ? '#F3F5F8' : '#0F141B');
+  if (meta) meta.setAttribute('content', light ? '#F6F4F3' : '#0E0E10');
 }
 function themeCardHtml() {
   const m = currentThemeMode();

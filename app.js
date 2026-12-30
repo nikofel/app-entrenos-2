@@ -3,6 +3,8 @@
 const SUPABASE_URL = 'https://mxzldwqtorpnwhokkurw.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_su7cRiw62-gmGp-bNhYuHA_xyo8iSKJ'; // clave pública, pensada para ir en la app
 
+const RECOVERY_LINK = /type=recovery/.test(location.hash);
+const LINK_ERROR = /error_code=otp_expired|error_description=/.test(location.hash);
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const root = document.getElementById('root');
 
@@ -56,6 +58,9 @@ function initials(name) {
 
 function friendlyError(error) {
   const text = (error && error.message) || String(error || '');
+  if (/same password|different from the old/i.test(text)) return 'Elige una contraseña distinta de la anterior.';
+  if (/Error sending|sending recovery|smtp/i.test(text)) return 'No he podido enviar el correo ahora mismo. Inténtalo más tarde.';
+  if (/ejercicio en uso|en uso/i.test(text)) return 'No se puede borrar: ese ejercicio ya está en algún plan.';
   if (/Invalid login credentials/i.test(text)) return 'Correo o contraseña incorrectos.';
   if (/already registered|already been registered/i.test(text)) return 'Ya existe una cuenta con ese correo. Prueba a iniciar sesión.';
   if (/Password should be at least/i.test(text)) return 'La contraseña debe tener al menos 6 caracteres.';
@@ -181,12 +186,15 @@ function renderAuth(mode) {
         </label>` : ''}
       <div id="msg" class="msg hidden"></div>
       <button type="submit" class="primary" id="submit">${registering ? 'Crear cuenta' : 'Entrar'}</button>
+      ${registering ? '' : '<button type="button" class="link" id="forgot" style="margin-top:10px">¿Has olvidado tu contraseña?</button>'}
     </form>
   `;
 
   root.querySelectorAll('[data-mode]').forEach((b) => {
     b.addEventListener('click', () => renderAuth(b.dataset.mode));
   });
+  const fg = document.getElementById('forgot');
+  if (fg) fg.addEventListener('click', () => renderForgot(document.getElementById('email').value.trim()));
 
   if (registering) {
     const wrap = document.getElementById('code-wrap');
@@ -214,6 +222,60 @@ function renderAuth(mode) {
       showMessage('msg', friendlyError(error));
       setBusy(submit, false, registering ? 'Crear cuenta' : 'Entrar');
     }
+  });
+}
+
+function renderForgot(prefill) {
+  hideNav();
+  root.innerHTML = `
+    <div class="top"><h1>Recuperar contraseña</h1></div>
+    <form class="card" id="fg-form" novalidate>
+      <p class="muted">Escribe el correo de tu cuenta y te enviaremos un enlace para elegir una contraseña nueva.</p>
+      <label>Correo
+        <input type="email" id="fg-email" autocomplete="email" inputmode="email" value="${esc(prefill || '')}" required>
+      </label>
+      <div id="fg-msg" class="msg hidden"></div>
+      <button type="submit" class="primary" id="fg-send">Enviar enlace</button>
+      <button type="button" class="link" id="fg-back" style="margin-top:10px">Volver a entrar</button>
+    </form>`;
+  document.getElementById('fg-back').addEventListener('click', () => renderAuth('login'));
+  document.getElementById('fg-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = document.getElementById('fg-email').value.trim();
+    if (!email) return showMessage('fg-msg', 'Escribe tu correo.');
+    const b = document.getElementById('fg-send'); setBusy(b, true, 'Enviando…');
+    const { error } = await db.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    setBusy(b, false, 'Enviar enlace');
+    if (error) return showMessage('fg-msg', friendlyError(error));
+    showMessage('fg-msg', 'Listo. Si ese correo tiene cuenta, te llegará un enlace en unos minutos. Mira también en spam.', 'ok');
+  });
+}
+
+function renderNewPassword() {
+  hideNav();
+  root.innerHTML = `
+    <div class="top"><h1>Nueva contraseña</h1></div>
+    <form class="card" id="np-form" novalidate>
+      <label>Contraseña nueva
+        <input type="password" id="np1" autocomplete="new-password" minlength="6" required>
+      </label>
+      <label>Repítela
+        <input type="password" id="np2" autocomplete="new-password" minlength="6" required>
+      </label>
+      <div id="np-msg" class="msg hidden"></div>
+      <button type="submit" class="primary" id="np-save">Guardar contraseña</button>
+    </form>`;
+  document.getElementById('np-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const a = document.getElementById('np1').value, b2 = document.getElementById('np2').value;
+    if (a.length < 6) return showMessage('np-msg', 'La contraseña debe tener al menos 6 caracteres.');
+    if (a !== b2) return showMessage('np-msg', 'Las dos contraseñas no coinciden.');
+    const btn = document.getElementById('np-save'); setBusy(btn, true, 'Guardando…');
+    const { error } = await db.auth.updateUser({ password: a });
+    setBusy(btn, false, 'Guardar contraseña');
+    if (error) return showMessage('np-msg', friendlyError(error));
+    try { history.replaceState(null, '', location.pathname); } catch (err) { /* nada */ }
+    await start();
   });
 }
 
@@ -516,8 +578,7 @@ async function loadLibrary() {
   if (libraryCache) return libraryCache;
   const { data, error } = await db
     .from('exercises')
-    .select('id, source_id, name, block, muscle_group, other_muscles, quality, material, record_type, alt_record_type, per_side, extra_load, variant, tip, warning')
-    .is('coach_id', null)
+    .select('id, source_id, coach_id, name, block, muscle_group, other_muscles, quality, material, record_type, alt_record_type, per_side, extra_load, variant, tip, warning')
     .eq('include_beta', true)
     .order('name');
   if (error) throw error;
@@ -619,7 +680,7 @@ function cardHtml(ex, picking, count) {
   return `
     <article class="xcard" data-id="${esc(ex.id)}" role="button" tabindex="0" aria-label="${esc(ex.name)}">
       <div class="thumb ${vi.cls}">${thumbSvg(ex)}<span class="tview">${vi.label}</span>${moveOf(ex) ? '<span class="tdraw">▶ Técnica</span>' : ''}${ex.material && ex.material.length ? `<span class="tmat">${esc(ex.material[0])}</span>` : ''}${picking ? `<button type="button" class="xadd ${count ? 'added' : ''}" aria-label="Añadir ${esc(ex.name)}">${count ? '✓' + (count > 1 ? count : '') : '+'}</button>` : ''}</div>
-      <div class="xinfo"><strong>${esc(ex.name)}</strong><span>${esc(ex.muscle_group)}${esc(mat)}</span></div>
+      <div class="xinfo"><strong>${esc(ex.name)}</strong><span>${esc(ex.muscle_group)}${esc(mat)}${ex.coach_id ? ' · Propio' : ''}</span></div>
     </article>`;
 }
 
@@ -901,6 +962,47 @@ function closeSheet() {
   document.body.classList.remove('sheet-open');
 }
 
+function openCreateExercise(groups, materials, onCreated) {
+  closeSheet();
+  const bg = document.createElement('div');
+  bg.id = 'sheet'; bg.className = 'sheet-bg';
+  bg.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="Crear ejercicio">
+      <button type="button" class="sheet-x" aria-label="Cerrar">✕</button>
+      <h2 class="sheet-title">Crear ejercicio</h2>
+      <p class="muted">Solo lo verás tú${me && me.role === 'student' ? ' y tu entrenador' : ' y tus alumnos'}.</p>
+      <form id="cx-form" class="stack" novalidate>
+        <label>Nombre<input type="text" id="cx-name" maxlength="80" placeholder="Ej. Press de banca con pausa" required></label>
+        <label>Músculo principal<select id="cx-group">${groups.map((g) => `<option>${esc(g)}</option>`).join('')}</select></label>
+        <label>Material<select id="cx-mat"><option value="">Sin material / peso corporal</option>${materials.map((m) => `<option>${esc(m)}</option>`).join('')}</select></label>
+        <label>Se registra<select id="cx-rec">
+          <option value="kg_reps">Kilos y repeticiones</option><option value="reps">Repeticiones</option>
+          <option value="tiempo">Tiempo</option><option value="distancia">Distancia</option></select></label>
+        <label style="flex-direction:row;gap:8px;align-items:center"><input type="checkbox" id="cx-side"> Se hace por cada lado</label>
+        <label>Consejo de técnica (opcional)<textarea id="cx-tip" rows="2" maxlength="300"></textarea></label>
+        <div id="cx-msg" class="msg hidden"></div>
+        <button type="submit" class="primary big" id="cx-save">Guardar ejercicio</button>
+      </form>
+    </div>`;
+  document.body.appendChild(bg); document.body.classList.add('sheet-open');
+  bg.addEventListener('click', (e) => { if (e.target === bg || e.target.closest('.sheet-x')) closeSheet(); });
+  bg.querySelector('#cx-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = bg.querySelector('#cx-name').value.trim();
+    if (name.length < 3) return showMessage('cx-msg', 'Escribe un nombre (mínimo 3 letras).');
+    const btn = bg.querySelector('#cx-save'); setBusy(btn, true, 'Guardando…');
+    const r = await db.rpc('create_custom_exercise', {
+      p_name: name, p_group: bg.querySelector('#cx-group').value, p_material: bg.querySelector('#cx-mat').value,
+      p_record: bg.querySelector('#cx-rec').value, p_per_side: bg.querySelector('#cx-side').checked, p_tip: bg.querySelector('#cx-tip').value.trim(),
+    });
+    if (r.error || !r.data) { setBusy(btn, false, 'Guardar ejercicio'); return showMessage('cx-msg', friendlyError(r.error || {}) + ' (¿has ejecutado ejercicios-propios.sql en Supabase?)'); }
+    const g = await db.from('exercises').select('id, source_id, coach_id, name, block, muscle_group, other_muscles, quality, material, record_type, alt_record_type, per_side, extra_load, variant, tip, warning').eq('id', r.data).single();
+    setBusy(btn, false, 'Guardar ejercicio');
+    if (g.error || !g.data) return showMessage('cx-msg', friendlyError(g.error || {}));
+    closeSheet(); onCreated(g.data);
+  });
+}
+
 function openSheet(ex, picking, onAdd) {
   closeSheet();
   const record = RECORD_LABELS[ex.record_type] || ex.record_type;
@@ -927,10 +1029,18 @@ function openSheet(ex, picking, onAdd) {
       <div class="tags">${tags}</div>
       <div class="sheet-lines">${lines.join('')}</div>
       ${picking ? '<button type="button" class="primary big" id="sheet-add">Añadir al día</button>' : ''}
+      ${me && ex.coach_id && ex.coach_id === me.id ? '<button type="button" class="secondary" id="sheet-del" style="margin-top:10px">Borrar mi ejercicio</button><div id="sheet-del-msg" class="msg hidden"></div>' : ''}
     </div>`;
   document.body.appendChild(bg);
   document.body.classList.add('sheet-open');
   bg.addEventListener('click', (e) => { if (e.target === bg || e.target.closest('.sheet-x')) closeSheet(); });
+  const del = bg.querySelector('#sheet-del');
+  if (del) del.addEventListener('click', async () => {
+    if (!confirm('¿Borrar "' + ex.name + '"? No se puede deshacer.')) return;
+    const r = await db.rpc('delete_custom_exercise', { p_id: ex.id });
+    if (r.error) return showMessage('sheet-del-msg', friendlyError(r.error));
+    libraryCache = null; closeSheet(); renderLibrary(window.__libOpts);
+  });
   const add = bg.querySelector('#sheet-add');
   if (add) add.addEventListener('click', () => { onAdd(); add.textContent = 'Añadido ✓'; setTimeout(closeSheet, 450); });
 }
@@ -938,11 +1048,12 @@ function openSheet(ex, picking, onAdd) {
 // options.pick(ex): modo selección para el plan. options.onDone(): volver al plan.
 async function renderLibrary(options) {
   const opts = options || {};
+  window.__libOpts = options;
   const picking = typeof opts.pick === 'function';
   if (picking) hideNav(); else showNav('library');
   document.body.classList.toggle('has-bar', picking);
   root.innerHTML = `
-    <div class="top"><h1>${picking ? 'Añadir ejercicios' : 'Biblioteca'}</h1></div>
+    <div class="top"><h1>${picking ? 'Añadir ejercicios' : 'Biblioteca'}</h1><button type="button" class="secondary" id="new-ex" style="min-height:38px;padding:0 14px">+ Crear</button></div>
     <div class="lib-head">
       <input type="search" id="q" placeholder="Busca un ejercicio…" autocomplete="off" aria-label="Buscar ejercicio">
       <div class="chips" id="chips" role="group" aria-label="Filtrar por músculo"></div>
@@ -1021,6 +1132,11 @@ async function renderLibrary(options) {
     updateBar();
   }
 
+  document.getElementById('new-ex').addEventListener('click', () => openCreateExercise(groups, materials, async (ex) => {
+    all.push(ex); searchable.push({ e: ex, text: plain(ex.name) }); byId.set(ex.id, ex);
+    document.getElementById('q').value = ex.name; apply(true);
+    if (picking) doAdd(ex, null);
+  }));
   document.getElementById('q').addEventListener('input', () => apply(true));
   materialSelect.addEventListener('change', () => apply(true));
   chips.addEventListener('click', (event) => {
@@ -3959,10 +4075,16 @@ async function logout() {
 
 // ---------- arranque ----------
 
+let recoveryPending = RECOVERY_LINK;
 async function start() {
   const { data } = await db.auth.getSession();
+  if (recoveryPending && data.session) { recoveryPending = false; return renderNewPassword(); }
+  recoveryPending = false;
   if (data.session) await renderHome(data.session.user);
-  else renderAuth('login');
+  else {
+    renderAuth('login');
+    if (LINK_ERROR) { showMessage('msg', 'Ese enlace ha caducado o ya se usó. Pulsa "¿Has olvidado tu contraseña?" para pedir otro.'); try { history.replaceState(null, '', location.pathname); } catch (e) { /* nada */ } }
+  }
 }
 
 start();

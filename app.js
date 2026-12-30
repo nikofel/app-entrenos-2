@@ -567,6 +567,23 @@ const RECORD_LABELS = {
   altura: 'Altura',
   otro: 'Nota',
 };
+// ----- Colecciones: agrupan ejercicios por deporte o por utilidad (además de por músculo) -----
+const blockNo = (ex) => parseInt(String(ex.block || ''), 10) || 0;
+const HOME_MAT = new Set(['Peso corporal', 'Suelo / colchoneta', 'Banda', 'Comba', 'Fitball / rueda / deslizantes']);
+const COLLECTIONS = [
+  { key: 'crossfit', label: 'CrossFit', test: (e) => blockNo(e) === 10 },
+  { key: 'hyrox', label: 'HYROX', test: (e) => blockNo(e) === 11 || ['E273', 'E283', 'E284', 'E289', 'E315', 'E316', 'E317', 'E318', 'E332'].includes(e.source_id) },
+  { key: 'colectivos', label: 'Deportes colectivos', test: (e) => [12, 13, 14].includes(blockNo(e)) },
+  { key: 'futbol', label: 'Fútbol', test: (e) => blockNo(e) === 13 || /nordic|copenhagen|sprint|cambio de direcci|frenada|adductor squeeze/i.test(e.name) },
+  { key: 'voley', label: 'Vóley y baloncesto', test: (e) => blockNo(e) === 14 || /bloqueo|remate|approach jump|block jump|aterrizaje/i.test(e.name) },
+  { key: 'pliometria', label: 'Pliometría y potencia', test: (e) => blockNo(e) === 12 || /salto|jump|pogo|\bhop|bound/i.test(e.name) },
+  { key: 'halterofilia', label: 'Halterofilia', test: (e) => /clean|snatch|jerk|push press|overhead squat|thruster/i.test(e.name) },
+  { key: 'calistenia', label: 'Calistenia', test: (e) => (e.material || []).some((m) => m === 'Paralelas / barra fija' || m === 'Anillas / TRX') || /pull-up|dominada|flexi[oó]n|fondos|\bdip\b|pistol|handstand|muscle-up|toes to|ring /i.test(e.name) },
+  { key: 'casa', label: 'En casa / sin gimnasio', test: (e) => blockNo(e) !== 16 && (e.material || []).every((m) => HOME_MAT.has(m)) },
+  { key: 'cardio', label: 'Cardio', test: (e) => blockNo(e) === 16 || /carrera|skierg|remo ergómetro|remo por intervalos|remo 2k|cinta|bicicleta|el[ií]ptica|escaladora/i.test(e.name) },
+  { key: 'prevencion', label: 'Prevención y readaptación', test: (e) => blockNo(e) === 15 },
+  { key: 'propios', label: 'Mis ejercicios', test: (e) => !!e.coach_id },
+];
 const PAGE_SIZE = 40;
 let libraryCache = null;
 
@@ -1056,6 +1073,7 @@ async function renderLibrary(options) {
     <div class="top"><h1>${picking ? 'Añadir ejercicios' : 'Biblioteca'}</h1><button type="button" class="secondary" id="new-ex" style="min-height:38px;padding:0 14px">+ Crear</button></div>
     <div class="lib-head">
       <input type="search" id="q" placeholder="Busca un ejercicio…" autocomplete="off" aria-label="Buscar ejercicio">
+      <div class="chips cols" id="cols" role="group" aria-label="Filtrar por deporte o uso"></div>
       <div class="chips" id="chips" role="group" aria-label="Filtrar por músculo"></div>
       <div class="lib-row">
         <select id="f-material" aria-label="Material"><option value="">Todo el material</option></select>
@@ -1084,6 +1102,15 @@ async function renderLibrary(options) {
   materialSelect.innerHTML += materials.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
 
   let group = '';
+  let col = '';
+  const colsBox = document.getElementById('cols');
+  function drawCols() {
+    const list = COLLECTIONS.map((c) => ({ ...c, n: all.filter(c.test).length })).filter((c) => c.n > 0);
+    colsBox.innerHTML = ['', ...list.map((c) => c.key)].map((k) => {
+      const c = list.find((x) => x.key === k);
+      return `<button type="button" class="chip col ${k === col ? 'on' : ''}" data-c="${esc(k)}">${c ? esc(c.label) + ' <small>' + c.n + '</small>' : 'Todo'}</button>`;
+    }).join('');
+  }
   const chips = document.getElementById('chips');
   function drawChips() {
     chips.innerHTML = ['', ...groups].map((g) => `<button type="button" class="chip ${g === group ? 'on' : ''}" data-g="${esc(g)}">${g ? esc(g) : 'Todos'}</button>`).join('');
@@ -1110,9 +1137,11 @@ async function renderLibrary(options) {
     if (reset) shown = PAGE_SIZE;
     const words = plain(document.getElementById('q').value).split(/\s+/).filter(Boolean);
     const material = materialSelect.value;
+    const colTest = col ? (COLLECTIONS.find((c) => c.key === col) || {}).test : null;
     filtered = searchable
       .filter(({ e, text }) => (
         (!group || e.muscle_group === group) &&
+        (!colTest || colTest(e)) &&
         (!material || (e.material || []).includes(material)) &&
         words.every((w) => text.includes(w))
       ))
@@ -1134,9 +1163,15 @@ async function renderLibrary(options) {
 
   document.getElementById('new-ex').addEventListener('click', () => openCreateExercise(groups, materials, async (ex) => {
     all.push(ex); searchable.push({ e: ex, text: plain(ex.name) }); byId.set(ex.id, ex);
-    document.getElementById('q').value = ex.name; apply(true);
+    document.getElementById('q').value = ex.name; drawCols(); apply(true);
     if (picking) doAdd(ex, null);
   }));
+  drawCols();
+  colsBox.addEventListener('click', (event) => {
+    const b = event.target.closest('.chip');
+    if (!b) return;
+    col = b.dataset.c; drawCols(); apply(true);
+  });
   document.getElementById('q').addEventListener('input', () => apply(true));
   materialSelect.addEventListener('change', () => apply(true));
   chips.addEventListener('click', (event) => {

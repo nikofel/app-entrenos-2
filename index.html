@@ -581,6 +581,11 @@ html[data-theme="light"] .card, html[data-theme="light"] .xcard, html[data-theme
 .wk-dots span { width: 22px; height: 22px; border-radius: 7px; background: var(--field); color: var(--muted); font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .wk-dots span.on { background: var(--accent); color: var(--on-accent); }
 textarea#cm-text { width: 100%; box-sizing: border-box; border-radius: 12px; border: 1px solid var(--field-line); background: var(--field); color: var(--text); padding: 10px; font: inherit; }
+.chips.cols { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; scrollbar-width: none; }
+.chips.cols::-webkit-scrollbar { display: none; }
+.chip.col { flex: none; white-space: nowrap; border-color: color-mix(in srgb, var(--accent-2) 45%, var(--line)); }
+.chip.col.on { background: var(--accent-2); color: #1A1414; border-color: var(--accent-2); }
+.chip.col small { opacity: .7; font-size: 11px; }
 .theme-seg { display: flex; gap: 6px; }
 .theme-seg button { flex: 1; height: 40px; border-radius: 12px; border: 1px solid var(--field-line); background: var(--field); color: var(--muted); font-weight: 600; }
 .theme-seg button.on { background: var(--accent); color: var(--on-accent); border-color: transparent; }

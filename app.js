@@ -189,6 +189,7 @@ function renderAuth(mode) {
         <label id="gymname-wrap" class="hidden">Nombre de tu gimnasio
           <input type="text" id="gym-name-in" autocomplete="organization" maxlength="60" placeholder="Ej. BeOne Getafe">
         </label>
+        <label style="flex-direction:row;gap:8px;align-items:flex-start;font-size:13px"><input type="checkbox" id="accept-priv" style="margin-top:3px"> <span>Tengo 14 años o más y he leído la <button type="button" class="link" id="open-priv" style="display:inline;padding:0;min-height:0">política de privacidad</button>. Acepto que mi entrenador y mis amigos vean los datos que se indican en ella.</span></label>
         <label id="code-wrap">Código de tu entrenador (opcional)
           <input type="text" id="coach-code" autocomplete="off" placeholder="Te lo da tu entrenador" value="${esc(INVITE_CODE)}">
           ${INVITE_CODE ? '<span class="muted" style="font-size:12px">Ya está puesto con tu enlace de invitación ✓</span>' : ''}
@@ -197,11 +198,15 @@ function renderAuth(mode) {
       <button type="submit" class="primary" id="submit">${registering ? 'Crear cuenta' : 'Entrar'}</button>
       ${registering ? '' : '<button type="button" class="link" id="forgot" style="margin-top:10px">¿Has olvidado tu contraseña?</button>'}
     </form>
+    <p style="text-align:center"><button type="button" class="link" id="priv-link">Política de privacidad</button></p>
   `;
+  document.getElementById('priv-link').addEventListener('click', () => renderPrivacy(() => renderAuth(registering ? 'register' : 'login')));
 
   root.querySelectorAll('[data-mode]').forEach((b) => {
     b.addEventListener('click', () => renderAuth(b.dataset.mode));
   });
+  const op = document.getElementById('open-priv');
+  if (op) op.addEventListener('click', () => renderPrivacy(() => renderAuth('register')));
   const fg = document.getElementById('forgot');
   if (fg) fg.addEventListener('click', () => renderForgot(document.getElementById('email').value.trim()));
 
@@ -357,6 +362,7 @@ async function handleRegister(email, password) {
   const gymName = isDir ? (document.getElementById('gym-name-in').value || '').trim() : '';
   const code = (document.getElementById('coach-code').value || '').trim();
   if (!name) throw new Error('Escribe tu nombre.');
+  if (!document.getElementById('accept-priv').checked) throw new Error('Para crear la cuenta tienes que aceptar la política de privacidad.');
   if (isDir && gymName.length < 2) throw new Error('Escribe el nombre de tu gimnasio.');
 
   const { data, error } = await db.auth.signUp({
@@ -3207,6 +3213,113 @@ function bindThemeCard() {
 }
 
 // ---------- perfil del entrenador / director ----------
+// ---------- privacidad, exportar y borrar cuenta ----------
+// RELLENA ESTOS DATOS con los tuyos (o los de la empresa responsable) antes de abrir la app a gente real:
+const PRIVACY = {
+  responsable: '[NOMBRE Y APELLIDOS O RAZÓN SOCIAL]',
+  nif: '[NIF/CIF]',
+  direccion: '[DIRECCIÓN POSTAL]',
+  email: '[CORREO DE CONTACTO]',
+  actualizada: '30 de diciembre de 2026',
+};
+function privacyHtml() {
+  return `
+    <p class="muted">Versión: ${esc(PRIVACY.actualizada)} · Texto base: debe revisarlo un profesional antes del lanzamiento.</p>
+    <h2 class="sec">1. Quién es el responsable</h2>
+    <p>${esc(PRIVACY.responsable)} (${esc(PRIVACY.nif)}), con domicilio en ${esc(PRIVACY.direccion)}. Contacto: ${esc(PRIVACY.email)}.</p>
+    <h2 class="sec">2. Qué datos tratamos</h2>
+    <p>Datos de cuenta (nombre, correo, contraseña cifrada, foto si la subes), datos de entrenamiento (planes, series, pesos, repeticiones, duración, notas y comentarios) y, si decides introducirlos, datos corporales (sexo, peso corporal y medidas). Los datos corporales pueden considerarse datos relativos a la salud, por eso solo se tratan con tu consentimiento y para calcular tus rangos y mostrar tu evolución.</p>
+    <h2 class="sec">3. Para qué los usamos</h2>
+    <p>Para darte el servicio: mostrarte tus planes, registrar tus entrenos, calcular rangos y rachas, y permitir que tu entrenador te acompañe. No vendemos tus datos ni los usamos para publicidad.</p>
+    <h2 class="sec">4. Quién puede ver qué</h2>
+    <p><strong>Tu entrenador</strong> ve tus planes, entrenos, resultados, medidas y notas. <strong>El director de tu gimnasio</strong> ve datos de actividad agregados (por ejemplo, días entrenados por semana y número de planes), no el contenido de tus entrenos. <strong>Tus amigos</strong> en la app (si usas el modo social) ven tu nombre, foto, rangos, marcas y constancia. Puedes desvincularte de tu entrenador o eliminar a tus amigos cuando quieras.</p>
+    <h2 class="sec">5. Base legal</h2>
+    <p>La ejecución del servicio que solicitas al crear tu cuenta y tu consentimiento para los datos corporales y para compartir información con tus amigos. Puedes retirar el consentimiento en cualquier momento.</p>
+    <h2 class="sec">6. Cuánto tiempo los guardamos</h2>
+    <p>Mientras tengas la cuenta. Si la borras desde tu perfil, se eliminan tus datos de forma definitiva.</p>
+    <h2 class="sec">7. Con quién los compartimos</h2>
+    <p>Usamos proveedores que alojan la app y la base de datos (Supabase y Vercel) y que actúan como encargados del tratamiento. Pueden almacenar datos en servidores dentro o fuera de la Unión Europea, con las garantías legales correspondientes.</p>
+    <h2 class="sec">8. Tus derechos</h2>
+    <p>Puedes acceder a tus datos (botón “Descargar mis datos” en tu perfil), rectificarlos (editando tu perfil), suprimirlos (“Borrar mi cuenta”), oponerte, limitar su tratamiento y pedir su portabilidad escribiendo a ${esc(PRIVACY.email)}. Si crees que no tratamos bien tus datos, puedes reclamar ante la Agencia Española de Protección de Datos (aepd.es).</p>
+    <h2 class="sec">9. Edad mínima</h2>
+    <p>La app es para mayores de 14 años. Si eres menor de 18, necesitas el permiso de tu madre, padre o tutor.</p>`;
+}
+function renderPrivacy(back) {
+  hideNav();
+  root.innerHTML = `<div class="top"><h1>Privacidad</h1><button type="button" class="back" id="back" aria-label="Volver">←</button></div><div class="card privacy">${privacyHtml()}</div>`;
+  document.getElementById('back').addEventListener('click', back || (() => start()));
+}
+
+function dataCardHtml() {
+  return `<section class="card" id="data-card"><h2 class="sec" style="margin-top:0">Mis datos</h2>
+    <div id="dt-msg" class="msg hidden"></div>
+    <button type="button" class="secondary" id="dt-privacy">Política de privacidad</button>
+    <button type="button" class="secondary" id="dt-export" style="margin-top:8px">Descargar mis datos</button>
+    <details style="margin-top:12px"><summary>Borrar mi cuenta</summary>
+      <p class="muted">Se borrarán de forma definitiva tu cuenta, tu historial, tus medidas y tus notas. No se puede deshacer. Escribe BORRAR para confirmar.</p>
+      <input type="text" id="dt-confirm" autocomplete="off" placeholder="BORRAR">
+      <button type="button" class="secondary" id="dt-delete" style="margin-top:8px;color:var(--warn)">Borrar mi cuenta para siempre</button>
+    </details></section>`;
+}
+async function fetchAllRows(build) {
+  const out = []; let from = 0;
+  for (;;) {
+    const { data, error } = await build().range(from, from + 999);
+    if (error) throw error;
+    out.push(...(data || []));
+    if (!data || data.length < 1000) break;
+    from += 1000;
+  }
+  return out;
+}
+async function exportMyData() {
+  const uid = me.id;
+  const prof = (await db.from('profiles').select('*').eq('id', uid).maybeSingle()).data || {};
+  const safe = async (fn) => { try { return await fn(); } catch (e) { return []; } };
+  const [logs, sessions, meas, notes, comments, plans] = await Promise.all([
+    safe(() => fetchAllRows(() => db.from('set_logs').select('performed_on, set_number, weight, reps, seconds, rpe, plan_exercises(exercises(name))').eq('student_id', uid).order('performed_on'))),
+    safe(() => fetchAllRows(() => db.from('workout_sessions').select('performed_on, started_at, duration_seconds').eq('student_id', uid).order('performed_on'))),
+    safe(() => fetchAllRows(() => db.from('body_measurements').select('*').eq('student_id', uid))),
+    safe(() => fetchAllRows(() => db.from('student_notes').select('created_at, body').eq('student_id', uid))),
+    safe(() => fetchAllRows(() => db.from('workout_comments').select('performed_on, body, created_at').eq('student_id', uid))),
+    safe(() => fetchAllRows(() => db.from('plans').select('name, created_at, plan_days(title, weekdays, plan_exercises(sets, reps, rest_seconds, exercises(name)))').eq('student_id', uid))),
+  ]);
+  const data = {
+    exportado_el: new Date().toISOString(), app: 'manappger',
+    perfil: { nombre: prof.name, correo: ((await db.auth.getSession()).data.session || { user: {} }).user.email || null, rol: prof.role, sexo: prof.sex, peso_corporal: prof.body_weight },
+    planes: plans, entrenos: sessions,
+    series: logs.map((l) => ({ fecha: l.performed_on, ejercicio: l.plan_exercises && l.plan_exercises.exercises && l.plan_exercises.exercises.name, serie: l.set_number, peso: l.weight, repeticiones: l.reps, segundos: l.seconds, rpe: l.rpe })),
+    medidas: meas, mis_notas: notes, comentarios_del_entrenador: comments,
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'mis-datos-manappger.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+function bindDataCard() {
+  const box = document.getElementById('data-card');
+  if (!box) return;
+  const back = () => (me.role === 'student' ? renderProfile() : renderStaffProfile(me));
+  document.getElementById('dt-privacy').addEventListener('click', () => renderPrivacy(back));
+  document.getElementById('dt-export').addEventListener('click', async (e) => {
+    const b = e.currentTarget; setBusy(b, true, 'Preparando…');
+    try { await exportMyData(); showMessage('dt-msg', 'Listo: se ha descargado el archivo mis-datos-manappger.json (ábrelo con el Bloc de notas).', 'ok'); }
+    catch (err) { showMessage('dt-msg', friendlyError(err)); }
+    setBusy(b, false, 'Descargar mis datos');
+  });
+  document.getElementById('dt-delete').addEventListener('click', async (e) => {
+    if (document.getElementById('dt-confirm').value.trim().toUpperCase() !== 'BORRAR') return showMessage('dt-msg', 'Escribe BORRAR en el recuadro para confirmar.');
+    if (!confirm('Última confirmación: se borrará tu cuenta y todos tus datos para siempre. ¿Seguir?')) return;
+    const b = e.currentTarget; setBusy(b, true, 'Borrando…');
+    const { error } = await db.rpc('delete_my_account');
+    if (error) { setBusy(b, false, 'Borrar mi cuenta para siempre'); return showMessage('dt-msg', friendlyError(error) + ' (¿has ejecutado privacidad-y-borrado.sql en Supabase?)'); }
+    try { await db.auth.signOut(); } catch (err) { /* ya no existe */ }
+    me = null; renderAuth('login');
+    showMessage('msg', 'Tu cuenta y tus datos se han borrado.', 'ok');
+  });
+}
+
 function passwordCardHtml() {
   return `<details class="card"><summary>Cambiar contraseña</summary>
     <form id="pw-form" class="stack" novalidate>
@@ -3292,9 +3405,11 @@ async function renderStaffProfile(profile) {
     </form>
     ${themeCardHtml()}
     ${passwordCardHtml()}
+    ${dataCardHtml()}
     <button type="button" class="secondary" id="fb-open">Enviar sugerencia</button>
     <button type="button" class="link" id="logout">Cerrar sesión</button>`;
   bindPasswordCard();
+  bindDataCard();
   document.getElementById('fb-open').addEventListener('click', openFeedback);
   document.getElementById('sp-back').addEventListener('click', () => start());
   document.getElementById('logout').addEventListener('click', logout);
@@ -3362,9 +3477,11 @@ async function renderProfile() {
     ${coachCardHtml()}
     ${themeCardHtml()}
     ${passwordCardHtml()}
+    ${dataCardHtml()}
     <button type="button" class="secondary" id="fb-open">Enviar sugerencia</button>
     <button type="button" class="link" id="logout">Cerrar sesión</button>`;
   bindPasswordCard();
+  bindDataCard();
   bindCoachCard();
   document.getElementById('fb-open').addEventListener('click', openFeedback);
   document.getElementById('logout').addEventListener('click', logout);

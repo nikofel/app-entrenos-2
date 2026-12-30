@@ -1579,7 +1579,7 @@ function weekStripHtml(rows) {
 async function loadMyPlans() {
   const box = document.getElementById('my-plans');
   const [plansRes, lastRes, weekRes] = await Promise.all([
-    queryPlansWithFallback((cal) => db.from('plans').select('id, name, created_at, plan_days(id, position, title, ' + (cal ? 'weekdays, ' : '') + 'plan_exercises(id))').eq('student_id', me.id).order('created_at', { ascending: false })),
+    queryPlansWithFallback((cal) => db.from('plans').select('id, name, created_at, plan_days(id, position, title, ' + (cal ? 'weekdays, ' : '') + 'plan_exercises(id, position, sets, reps, exercises(name)))').eq('student_id', me.id).order('created_at', { ascending: false })),
     db.from('set_logs').select('plan_exercise_id, performed_on').eq('student_id', me.id).order('performed_on', { ascending: false }).limit(1),
     fetchTrainingDates(me.id).catch(() => []),
   ]);
@@ -1625,21 +1625,53 @@ async function loadMyPlans() {
       <div class="grow"><strong>${esc(d.title)}</strong><span class="muted">${d.plan_exercises.length === 1 ? '1 ejercicio' : d.plan_exercises.length + ' ejercicios'}${d.weekdays && d.weekdays.length ? ' · ' + esc(wdText(d.weekdays)) : ''}</span></div>
       <span class="chev">${ICONS.chevron}</span>
     </div>`;
-  box.innerHTML = `
-    ${next ? `<div class="hero">
-      <p class="eyebrow">${label}</p>
-      <h2 class="hero-title">Día ${esc(next.position)} · ${esc(next.title)}</h2>
-      <p class="muted">${next.plan_exercises.length === 1 ? '1 ejercicio' : next.plan_exercises.length + ' ejercicios'} · ${esc(current.name)}</p>
+  const stNow = computeStreak(weekRes || [], localDate());
+  const doneWeek = (weekRes || []).filter((x) => x >= weekStartStr()).length;
+  const segTotal = Math.max(days.length, doneWeek, 1);
+  const segs = Array.from({ length: segTotal }, (_, i) => `<span class="${i < doneWeek ? 'on' : ''}"></span>`).join('');
+  let todayCard = '';
+  if (next) {
+    const exs = [...(next.plan_exercises || [])].sort((x, y) => x.position - y.position);
+    const mins = Math.max(10, Math.round(exs.reduce((t, e) => t + (Number(e.sets) || 3), 0) * 2.5 / 5) * 5);
+    const rowsH = exs.slice(0, 3).map((e) => `<div class="tr"><span>${esc((e.exercises && e.exercises.name) || 'Ejercicio')}</span><span>${esc(e.sets)} × ${esc(e.reps)}</span></div>`).join('');
+    const moreH = exs.length > 3 ? `<div class="tr more"><span>+${exs.length - 3} más</span></div>` : '';
+    todayCard = `<div class="today">
+      <div class="today-top"><span class="eyebrow">${esc(label.toUpperCase())}</span><span class="muted">${esc(current.name)}</span></div>
+      <h2 class="today-title">Día ${esc(next.position)} · ${esc(next.title)}</h2>
+      <p class="muted">${exs.length === 1 ? '1 ejercicio' : exs.length + ' ejercicios'} · ~${mins} min</p>
+      <div class="today-rows">${rowsH}${moreH}</div>
       ${restNote ? `<p class="rest-note">${esc(restNote)}</p>` : ''}
       <button type="button" class="primary big day-btn" data-day="${esc(next.id)}">${label === 'Hoy toca descanso' ? 'Entrenar igualmente' : 'Empezar entreno'}</button>
-    </div>` : ''}
-    ${streakHtml(computeStreak(weekRes || [], localDate()))}
-    ${weekStripHtml((weekRes || []).filter((x) => x >= weekStartStr()).map((x) => ({ performed_on: x })))}
+    </div>`;
+  }
+  const streakNote = !stNow.current ? (stNow.best ? `Tu mejor racha: ${stNow.best} ${stNow.best === 1 ? 'día' : 'días'}` : 'Entrena hoy y empieza tu racha')
+    : stNow.trainedToday ? '¡Hoy ya cuenta! Sigue así.'
+    : stNow.daysLeft <= 1 ? 'Hoy es tu último día para mantenerla' : `Tu mejor racha: ${Math.max(stNow.best, stNow.current)} días`;
+  box.innerHTML = `
+    <div class="streak2${stNow.current ? '' : ' off'}${stNow.current && !stNow.trainedToday && stNow.daysLeft <= 1 ? ' risk' : ''}">
+      <div class="s2-ic">${FLAME_ICON}</div>
+      <div><div class="s2-num"><b>${stNow.current}</b> ${stNow.current === 1 ? 'día seguido' : 'días seguidos'}</div><p class="muted">${esc(streakNote)}</p></div>
+    </div>
+    ${todayCard}
+    <div class="tiles2">
+      <div class="tile2"><span class="muted">Esta semana</span><div class="segs">${segs}</div><b>${doneWeek} de ${segTotal} ${segTotal === 1 ? 'entreno' : 'entrenos'}</b></div>
+      <button type="button" class="tile2" id="home-rank" data-go="ranks"><span class="muted">Tu rango</span><b class="rk-val">Ver rangos</b><div class="rk-bar"><i style="width:0%"></i></div></button>
+    </div>
     <section>
       <h2 class="sec">${esc(current.name)}</h2>
       <div class="list">${days.map(dayRow).join('')}</div>
     </section>
     ${data.length > 1 ? `<section><h2 class="sec">Planes anteriores</h2><div class="list">${data.slice(1).map((p) => `<div class="list-row"><div class="grow"><strong>${esc(p.name)}</strong><span class="muted">${(p.plan_days || []).length} días</span></div></div>`).join('')}</div></section>` : ''}`;
+  if (me.body_weight && me.sex) {
+    fetchRanks(me.id, Number(me.body_weight), me.sex).then((rk) => {
+      const tile = document.getElementById('home-rank'); if (!tile) return;
+      const ov = overallLevel(rk);
+      if (ov.level < 0) { tile.querySelector('.rk-val').textContent = 'Sin rango aún'; return; }
+      const v = tile.querySelector('.rk-val'); v.textContent = levelName(ov.level); v.style.color = levelColor(ov.level);
+      const bar = tile.querySelector('.rk-bar i'); bar.style.background = levelColor(ov.level); bar.style.width = Math.round(((ov.level % 3) + 1) / 3 * 100) + '%';
+    }).catch(() => {});
+  } else { const v = document.querySelector('#home-rank .rk-val'); if (v) v.textContent = 'Completa tu perfil'; }
+  document.getElementById('home-rank')?.addEventListener('click', () => { const b = document.querySelector('[data-nav="ranks"]'); if (b) b.click(); });
   const open = (el) => { const b = el && el.closest('.day-btn'); if (b) renderWorkout(b.dataset.day); };
   box.addEventListener('click', (event) => open(event.target));
   box.addEventListener('keydown', (event) => { if (event.key === 'Enter') open(event.target); });
@@ -1819,7 +1851,7 @@ function fmtClock(sec) {
 }
 function stopWorkoutClocks() {
   if (clockTimer) clearInterval(clockTimer);
-  clockTimer = null; restState = null;
+  clockTimer = null; restState = null; holdScreen(false);
 }
 function beep() {
   try {
@@ -1872,7 +1904,7 @@ function setupWorkoutClocks(dayId) {
         rt.textContent = '¡Ya!'; rest.classList.add('done');
         if (!restState.fired) { restState.fired = true; beep(); }
         if (left < -8) hideRest();
-      } else { rt.textContent = fmtClock(Math.ceil(left)); rest.classList.remove('done'); }
+      } else { rt.textContent = fmtClock(Math.ceil(left)); rest.classList.remove('done'); const sc = Math.ceil(left); if (sc <= 3 && restState.lastTick !== sc) { restState.lastTick = sc; buzz(30); } }
     }
   };
   paint();
@@ -1892,6 +1924,8 @@ function setupWorkoutClocks(dayId) {
         .then((res) => {
           const p = bar.querySelector('p.muted');
           if (p) p.textContent = res.error ? 'Entreno terminado: ' + total + ' (no he podido guardar la duración: ' + friendlyError(res.error) + ')' : 'Entreno terminado: ' + total + ' ✓ guardado en tu historial';
+        
+          buildSummary(dayId, secs).then((sm) => { holdScreen(false); showCelebration(sm); }).catch(() => { /* sin celebración si falla */ });
         }); root.querySelectorAll('.setrow.ticked').forEach((r) => r.classList.remove('ticked'));
     }
   });
@@ -1942,6 +1976,182 @@ function suggestProgress(type, repsText, prevSets) {
   return { weight: null, text: 'Mantén ' + fmt(maxW) + ' kg e intenta sumar repeticiones hasta ' + hi + ' en todas las series.' };
 }
 
+// ---------- pantalla encendida y vibración durante el entreno ----------
+let wakeLock = null, screenWanted = false;
+async function holdScreen(on) {
+  screenWanted = on;
+  try {
+    if (on) {
+      if ('wakeLock' in navigator && !wakeLock) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      }
+    } else if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch (e) { /* no disponible */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && screenWanted) holdScreen(true); });
+const buzz = (p) => { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) { /* nada */ } };
+
+// ---------- logros ----------
+const FLAME_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.5 2c.4 3.2-1.2 4.9-2.7 6.7C8.3 10.4 7 12 7 14.6 7 18 9.2 21 12.4 21c3.3 0 5.6-2.6 5.6-6 0-2.4-1.2-4.1-2.3-5.4-.3 1.1-.9 1.9-1.8 2.3.5-3.8-.1-7.6-1.4-9.9z"/></svg>';
+const BADGES = [
+  { id: 'primer', t: 'Primer entreno', d: 'Registra tu primer día de entreno', ic: 'dumbbell', f: (c) => c.days >= 1 },
+  { id: 'd10', t: '10 entrenos', d: 'Entrena 10 días distintos', ic: 'dumbbell', f: (c) => c.days >= 10 },
+  { id: 'd25', t: '25 entrenos', d: 'Entrena 25 días distintos', ic: 'dumbbell', f: (c) => c.days >= 25 },
+  { id: 'd50', t: '50 entrenos', d: 'Entrena 50 días distintos', ic: 'dumbbell', f: (c) => c.days >= 50 },
+  { id: 'd100', t: '100 entrenos', d: 'Entrena 100 días distintos', ic: 'dumbbell', f: (c) => c.days >= 100 },
+  { id: 'r3', t: 'Racha de 3', d: '3 días seguidos', ic: 'flame', f: (c) => c.bestStreak >= 3 },
+  { id: 'r7', t: 'Racha de 7', d: '7 días seguidos', ic: 'flame', f: (c) => c.bestStreak >= 7 },
+  { id: 'r14', t: 'Racha de 14', d: '14 días seguidos', ic: 'flame', f: (c) => c.bestStreak >= 14 },
+  { id: 'r30', t: 'Racha de 30', d: '30 días seguidos', ic: 'flame', f: (c) => c.bestStreak >= 30 },
+  { id: 'v10', t: '10.000 kg', d: 'Mueve 10.000 kg en total', ic: 'rank', f: (c) => c.vol >= 10000 },
+  { id: 'v100', t: '100.000 kg', d: 'Mueve 100.000 kg en total', ic: 'rank', f: (c) => c.vol >= 100000 },
+  { id: 'pr5', t: 'Cazarrécords', d: 'Bate 5 récords personales', ic: 'rank', f: (c) => c.prs >= 5 },
+  { id: 'peso', t: 'Tu peso en la barra', d: 'Tu 1RM estimado iguala tu peso corporal', ic: 'rank', f: (c) => c.bw > 0 && c.maxE1 >= c.bw },
+  { id: 'oro', t: 'Nivel Oro', d: 'Alcanza Oro en algún músculo', ic: 'rank', f: (c) => c.maxLevel >= 0 && levelParts(c.maxLevel).tier >= TIERS.findIndex((t) => t.name === 'Oro') },
+  { id: 'todo', t: 'Cuerpo completo', d: 'Consigue rango en todos los grupos musculares', ic: 'users', f: (c) => c.groups >= Object.keys(ELITE).length },
+];
+const badgeIcon = (k) => (k === 'flame' ? FLAME_ICON : ICONS[k] || ICONS.dumbbell);
+function badgeCtx(rows, bw, sex) {
+  const days = [...new Set(rows.map((r) => r.performed_on))];
+  const bestStreak = computeStreak(days, localDate()).best;
+  let vol = 0;
+  rows.forEach((r) => { const ex = r.plan_exercises && r.plan_exercises.exercises; if (ex && ex.record_type === 'kg_reps' && Number(r.weight) > 0 && Number(r.reps) > 0) vol += Number(r.weight) * Number(r.reps); });
+  const byEx = {};
+  rows.forEach((r) => {
+    const ex = r.plan_exercises && r.plan_exercises.exercises;
+    if (!ex || ex.record_type !== 'kg_reps' || !(Number(r.weight) > 0)) return;
+    const d = (byEx[ex.name] = byEx[ex.name] || {});
+    d[r.performed_on] = Math.max(d[r.performed_on] || 0, Number(r.weight));
+  });
+  let prs = 0;
+  Object.values(byEx).forEach((d) => { let m = 0; Object.keys(d).sort().forEach((k, i) => { if (i > 0 && d[k] > m) prs += 1; m = Math.max(m, d[k]); }); });
+  let ranks = null, maxLevel = -1, maxE1 = 0, groups = 0;
+  if (bw && sex) {
+    ranks = computeRanks(rows, bw, sex);
+    Object.values(ranks).forEach((r) => { if (r.level >= 0) { groups += 1; maxLevel = Math.max(maxLevel, r.level); maxE1 = Math.max(maxE1, r.e1rm || 0); } });
+  }
+  return { days: days.length, bestStreak, vol, prs, bw, ranks, maxLevel, maxE1, groups, dates: days };
+}
+async function fetchCeleRows() {
+  return pageAll(() => db.from('set_logs')
+    .select('plan_exercise_id, performed_on, weight, reps, seconds, plan_exercises(method, exercises(name, source_id, muscle_group, record_type, extra_load))')
+    .eq('student_id', me.id).order('id', { ascending: true }));
+}
+async function fillBadges(box) {
+  try {
+    const rows = await fetchCeleRows();
+    const ctx = badgeCtx(rows, Number(me.body_weight) || 0, me.sex);
+    const n = BADGES.filter((b) => b.f(ctx)).length;
+    box.innerHTML = `<div class="card"><div class="bd-head"><p class="eyebrow">Logros</p><strong>${n} de ${BADGES.length}</strong></div>
+      <div class="bd-grid">${BADGES.map((b) => `<div class="bd${b.f(ctx) ? ' on' : ''}" title="${esc(b.d)}"><div class="bd-ic">${badgeIcon(b.ic)}</div><span>${esc(b.t)}</span></div>`).join('')}</div>
+      <p class="muted bd-note">Toca un logro bloqueado para ver cómo conseguirlo.</p></div>`;
+    box.querySelectorAll('.bd').forEach((el, i) => el.addEventListener('click', () => {
+      const note = box.querySelector('.bd-note'); if (note) note.textContent = BADGES[i].t + ': ' + BADGES[i].d + (el.classList.contains('on') ? ' ✓' : '');
+    }));
+  } catch (e) { box.innerHTML = ''; }
+}
+
+// ---------- resumen, celebración y tarjeta para compartir ----------
+async function buildSummary(dayId, secs) {
+  const rows = await fetchCeleRows();
+  const today = localDate();
+  const bw = Number(me.body_weight) || 0, sex = me.sex;
+  const dr = await db.from('plan_days').select('plan_exercises(id)').eq('id', dayId).single();
+  const ids = new Set(((dr.data && dr.data.plan_exercises) || []).map((x) => x.id));
+  const mine = rows.filter((r) => r.performed_on === today && ids.has(r.plan_exercise_id));
+  const before = rows.filter((r) => r.performed_on < today);
+  let vol = 0;
+  mine.forEach((r) => { const ex = r.plan_exercises.exercises; if (ex.record_type === 'kg_reps' && Number(r.weight) > 0 && Number(r.reps) > 0) vol += Number(r.weight) * Number(r.reps); });
+  const best = (list) => { const m = {}; list.forEach((r) => { const ex = r.plan_exercises.exercises; if (ex.record_type === 'kg_reps' && Number(r.weight) > 0) m[ex.name] = Math.max(m[ex.name] || 0, Number(r.weight)); }); return m; };
+  const bNow = best(mine), bPrev = best(before);
+  const prs = Object.keys(bNow).filter((n) => bPrev[n] && bNow[n] > bPrev[n]).map((n) => ({ name: n, before: bPrev[n], now: bNow[n] }));
+  const cB = badgeCtx(before, bw, sex), cA = badgeCtx(rows, bw, sex);
+  const badges = BADGES.filter((b) => b.f(cA) && !b.f(cB));
+  const rankups = [];
+  if (cA.ranks && cB.ranks) Object.keys(cA.ranks).forEach((g) => { if (cA.ranks[g].level > cB.ranks[g].level) rankups.push({ group: g, level: cA.ranks[g].level, from: cB.ranks[g].level }); });
+  const ov = cA.ranks ? overallLevel(cA.ranks) : { level: -1 };
+  return { secs, sets: mine.length, vol: Math.round(vol), prs, badges, rankups, streak: computeStreak(cA.dates, today), level: ov.level, name: (me.name || '').split(' ')[0] };
+}
+function confettiBurst(canvas) {
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const ctx = canvas.getContext('2d'); const W = canvas.width = canvas.clientWidth * 2, H = canvas.height = canvas.clientHeight * 2;
+  const cols = ['#5B8DEF', '#5EEAD4', '#F5C542', '#FF6B57', '#FFFFFF', '#C084FC'];
+  const ps = Array.from({ length: 140 }, () => ({ x: W / 2, y: H * 0.38, vx: (Math.random() - 0.5) * 26, vy: -Math.random() * 26 - 6, r: Math.random() * 8 + 5, c: cols[Math.floor(Math.random() * cols.length)], a: Math.random() * 6, va: (Math.random() - 0.5) * 0.4 }));
+  let t = 0;
+  const step = () => {
+    if (!document.body.contains(canvas) || t > 150) return;
+    ctx.clearRect(0, 0, W, H);
+    ps.forEach((p) => { p.vy += 0.55; p.x += p.vx; p.y += p.vy; p.vx *= 0.99; p.a += p.va; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.a); ctx.fillStyle = p.c; ctx.globalAlpha = Math.max(0, 1 - t / 150); ctx.fillRect(-p.r, -p.r / 2, p.r * 2, p.r); ctx.restore(); });
+    t += 1; requestAnimationFrame(step);
+  };
+  step();
+}
+function showCelebration(sm) {
+  const old = document.getElementById('cele'); if (old) old.remove();
+  const ov = document.createElement('div'); ov.id = 'cele'; ov.className = 'cele'; document.body.appendChild(ov);
+  const pages = [];
+  pages.push(() => `<canvas class="cele-cv"></canvas>
+    <div class="cele-in">
+      <div class="cele-ic">${ICONS.dumbbell}</div>
+      <h1>¡Entreno completado${sm.name ? ', ' + esc(sm.name) : ''}!</h1>
+      <div class="cele-stats">
+        <div><b>${esc(fmtClock(sm.secs))}</b><span>Tiempo</span></div>
+        <div><b>${sm.sets}</b><span>Series</span></div>
+        <div><b>${sm.vol ? sm.vol.toLocaleString('es-ES') : '–'}</b><span>Kg movidos</span></div>
+      </div>
+      ${sm.streak.current ? `<div class="cele-line"><span class="fl">${FLAME_ICON}</span> Racha de <b>${sm.streak.current}</b> ${sm.streak.current === 1 ? 'día' : 'días'}</div>` : ''}
+      ${sm.prs.length ? `<div class="cele-box"><p class="eyebrow">¡Nuevo${sm.prs.length > 1 ? 's' : ''} récord${sm.prs.length > 1 ? 's' : ''}!</p>${sm.prs.slice(0, 4).map((p) => `<div class="tr"><span>${esc(p.name)}</span><span>${esc(fmtNum(p.before))} → <b>${esc(fmtNum(p.now))} kg</b></span></div>`).join('')}</div>` : ''}
+      ${sm.badges.length ? `<div class="cele-box"><p class="eyebrow">Logro${sm.badges.length > 1 ? 's' : ''} desbloqueado${sm.badges.length > 1 ? 's' : ''}</p><div class="bd-grid">${sm.badges.map((b) => `<div class="bd on pop"><div class="bd-ic">${badgeIcon(b.ic)}</div><span>${esc(b.t)}</span></div>`).join('')}</div></div>` : ''}
+      <div class="cele-btns"><button type="button" class="primary big" id="cele-next">${sm.rankups.length ? 'Continuar' : 'Listo'}</button><button type="button" class="secondary" id="cele-share">Compartir</button></div>
+    </div>`);
+  sm.rankups.forEach((r, i) => pages.push(() => `<canvas class="cele-cv"></canvas>
+    <div class="cele-in center">
+      <p class="eyebrow">¡Subes de rango!</p>
+      <div class="rankup">${levelBadge(r.level, 140)}</div>
+      <h1 style="color:${levelColor(r.level)}">${esc(levelName(r.level))}</h1>
+      <p class="muted">${esc(r.group)}${r.from >= 0 ? ' · antes ' + esc(levelName(r.from)) : ' · primer rango'}</p>
+      <div class="cele-btns"><button type="button" class="primary big" id="cele-next">${i === sm.rankups.length - 1 ? 'Listo' : 'Siguiente'}</button></div>
+    </div>`));
+  let i = 0;
+  const paint = () => {
+    ov.innerHTML = pages[i]();
+    const cv = ov.querySelector('.cele-cv'); if (cv) { confettiBurst(cv); buzz(i ? [60, 40, 60] : [120, 60, 120]); }
+    ov.querySelector('#cele-next').addEventListener('click', () => { if (i < pages.length - 1) { i += 1; paint(); } else { ov.remove(); start(); } });
+    const sh = ov.querySelector('#cele-share'); if (sh) sh.addEventListener('click', () => shareCard({ title: 'Entreno completado', name: sm.name, stats: [['Tiempo', fmtClock(sm.secs)], ['Series', String(sm.sets)], ['Kg movidos', sm.vol ? sm.vol.toLocaleString('es-ES') : '–']], streak: sm.streak.current, level: sm.level, lines: sm.prs.slice(0, 2).map((p) => 'Récord: ' + p.name + ' ' + fmtNum(p.now) + ' kg') }));
+  };
+  paint();
+}
+async function shareCard(d) {
+  const W = 1080, H = 1350; const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d');
+  const bg = c.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#0B1430'); bg.addColorStop(1, '#0F141B'); c.fillStyle = bg; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#1E5BFF'; c.globalAlpha = 0.18; c.beginPath(); c.arc(W - 120, 160, 360, 0, 7); c.fill(); c.globalAlpha = 1;
+  const f = (w, s) => { c.font = w + ' ' + s + 'px Inter, system-ui, -apple-system, sans-serif'; };
+  c.textAlign = 'left'; c.fillStyle = '#9AAAD6'; f(700, 38); c.fillText('manappger', 80, 120);
+  c.fillStyle = '#FFFFFF'; f(800, 92); c.fillText(d.title, 80, 300);
+  if (d.name) { c.fillStyle = '#5EEAD4'; f(700, 54); c.fillText(d.name, 80, 380); }
+  const n = d.stats.length, gw = (W - 160 - (n - 1) * 24) / n;
+  d.stats.forEach((s, i) => { const x = 80 + i * (gw + 24); c.fillStyle = '#161D26'; c.beginPath(); c.roundRect(x, 470, gw, 230, 36); c.fill(); c.fillStyle = '#FFFFFF'; c.textAlign = 'center'; f(800, 72); c.fillText(s[1], x + gw / 2, 590); c.fillStyle = '#9BA7B6'; f(600, 34); c.fillText(s[0], x + gw / 2, 650); });
+  c.textAlign = 'left'; let y = 800;
+  if (d.streak) { c.fillStyle = '#F5C542'; f(800, 64); c.fillText(d.streak + (d.streak === 1 ? ' día' : ' días') + ' de racha', 80, y); y += 100; }
+  if (d.level >= 0) { c.fillStyle = levelColor(d.level); c.beginPath(); c.arc(130, y + 6, 40, 0, 7); c.fill(); c.fillStyle = '#FFFFFF'; f(800, 60); c.fillText('Nivel ' + levelName(d.level), 200, y + 28); y += 110; }
+  (d.lines || []).forEach((t) => { c.fillStyle = '#E8EDF3'; f(600, 46); c.fillText(t.length > 38 ? t.slice(0, 37) + '…' : t, 80, y + 20); y += 80; });
+  c.fillStyle = '#5B8DEF'; f(700, 40); c.fillText('Entrena con manappger', 80, H - 90);
+  const blob = await new Promise((res) => cv.toBlob(res, 'image/png'));
+  if (!blob) return;
+  const file = new File([blob], 'manappger.png', { type: 'image/png' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text: 'Mi entreno en manappger' }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'manappger.png'; document.body.appendChild(a); a.click(); a.remove();
+}
+async function shareMyProgress() {
+  const rows = await fetchCeleRows(); const ctx = badgeCtx(rows, Number(me.body_weight) || 0, me.sex);
+  const ov = ctx.ranks ? overallLevel(ctx.ranks) : { level: -1 };
+  const st = computeStreak(ctx.dates, localDate());
+  shareCard({ title: 'Mi progreso', name: (me.name || '').split(' ')[0], stats: [['Entrenos', String(ctx.days)], ['Mejor racha', String(ctx.bestStreak)], ['Logros', String(BADGES.filter((b) => b.f(ctx)).length)]], streak: st.current, level: ov.level, lines: [] });
+}
+
 async function renderWorkout(dayId) {
   hideNav();
   root.innerHTML = `
@@ -1954,6 +2164,7 @@ async function renderWorkout(dayId) {
     <div id="w-list" class="stack"><p class="muted">Cargando…</p></div>`;
   document.getElementById('back').addEventListener('click', () => { stopWorkoutClocks(); start(); });
   setupWorkoutClocks(dayId);
+  holdScreen(true);
 
   const { data: day, error } = await db
     .from('plan_days')
@@ -2657,10 +2868,14 @@ async function renderProfile() {
       <div id="p-msg" class="msg hidden"></div>
       <button type="submit" class="primary" id="p-save">Guardar</button>
     </form>
+    <div id="badges-box"></div>
+    <button type="button" class="secondary" id="share-prog">Compartir mi progreso</button>
     ${themeCardHtml()}
     <button type="button" class="link" id="logout">Cerrar sesión</button>`;
   document.getElementById('logout').addEventListener('click', logout);
   bindThemeCard();
+  fillBadges(document.getElementById('badges-box'));
+  document.getElementById('share-prog').addEventListener('click', shareMyProgress);
   loadMeasures('meas-box', me.id, true);
   const savePhoto = async (value) => {
     const { error } = await db.from('profiles').update({ avatar_url: value }).eq('id', me.id);

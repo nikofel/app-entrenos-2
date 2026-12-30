@@ -3207,6 +3207,69 @@ function bindThemeCard() {
 }
 
 // ---------- perfil del entrenador / director ----------
+function passwordCardHtml() {
+  return `<details class="card"><summary>Cambiar contraseña</summary>
+    <form id="pw-form" class="stack" novalidate>
+      <label>Contraseña nueva<input type="password" id="pw1" autocomplete="new-password" minlength="6"></label>
+      <label>Repítela<input type="password" id="pw2" autocomplete="new-password" minlength="6"></label>
+      <div id="pw-msg" class="msg hidden"></div>
+      <button type="submit" class="secondary" id="pw-save">Guardar contraseña</button>
+    </form></details>`;
+}
+function bindPasswordCard() {
+  const f = document.getElementById('pw-form');
+  if (!f) return;
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const a = document.getElementById('pw1').value, b = document.getElementById('pw2').value;
+    if (a.length < 6) return showMessage('pw-msg', 'La contraseña debe tener al menos 6 caracteres.');
+    if (a !== b) return showMessage('pw-msg', 'Las dos contraseñas no coinciden.');
+    const btn = document.getElementById('pw-save'); setBusy(btn, true, 'Guardando…');
+    const { error } = await db.auth.updateUser({ password: a });
+    setBusy(btn, false, 'Guardar contraseña');
+    if (error) return showMessage('pw-msg', friendlyError(error));
+    f.reset(); showMessage('pw-msg', 'Contraseña cambiada ✓', 'ok');
+  });
+}
+
+function coachCardHtml() {
+  return `<section class="card" id="coach-card"><h2 class="sec" style="margin-top:0">Mi entrenador</h2>
+    <p id="cc-name" class="muted">Cargando…</p>
+    <div id="cc-msg" class="msg hidden"></div>
+    <button type="button" class="secondary hidden" id="cc-leave">Desvincularme de mi entrenador</button>
+    <details style="margin-top:10px"><summary>Vincularme a otro entrenador</summary>
+      <label>Código del entrenador<input type="text" id="cc-code" autocomplete="off" placeholder="Te lo da tu entrenador"></label>
+      <button type="button" class="secondary" id="cc-link" style="margin-top:8px">Vincular</button>
+    </details></section>`;
+}
+async function bindCoachCard() {
+  const nameEl = document.getElementById('cc-name');
+  if (!nameEl) return;
+  const draw = async () => {
+    const leave = document.getElementById('cc-leave');
+    if (!me.coach_id) { nameEl.textContent = 'Ahora mismo no tienes entrenador vinculado.'; leave.classList.add('hidden'); return; }
+    leave.classList.remove('hidden');
+    nameEl.textContent = 'Tienes un entrenador vinculado.';
+    try { const r = await db.from('profiles').select('name').eq('id', me.coach_id).maybeSingle(); if (r.data && r.data.name) nameEl.innerHTML = 'Tu entrenador es <strong>' + esc(r.data.name) + '</strong>.'; } catch (e) { /* nada */ }
+  };
+  await draw();
+  document.getElementById('cc-leave').addEventListener('click', async () => {
+    if (!confirm('¿Desvincularte de tu entrenador? Dejará de ver tus entrenos. Conservas tu historial y tus planes.')) return;
+    const { error } = await db.from('profiles').update({ coach_id: null }).eq('id', me.id);
+    if (error) return showMessage('cc-msg', friendlyError(error));
+    me = { ...me, coach_id: null }; showMessage('cc-msg', 'Listo, ya no tienes entrenador vinculado.', 'ok'); draw();
+  });
+  document.getElementById('cc-link').addEventListener('click', async () => {
+    const code = document.getElementById('cc-code').value.trim();
+    if (!code) return showMessage('cc-msg', 'Escribe el código de tu entrenador.');
+    if (me.coach_id && !confirm('Vas a cambiar de entrenador. El anterior dejará de ver tus entrenos. ¿Seguir?')) return;
+    const { error } = await db.from('profiles').update({ coach_id: code }).eq('id', me.id);
+    if (error) return showMessage('cc-msg', friendlyError(error));
+    me = { ...me, coach_id: code }; document.getElementById('cc-code').value = '';
+    showMessage('cc-msg', 'Entrenador vinculado ✓', 'ok'); draw();
+  });
+}
+
 async function renderStaffProfile(profile) {
   hideNav();
   const isDir = profile.role === 'director';
@@ -3228,8 +3291,10 @@ async function renderStaffProfile(profile) {
       <button type="submit" class="primary" id="p-save">Guardar</button>
     </form>
     ${themeCardHtml()}
+    ${passwordCardHtml()}
     <button type="button" class="secondary" id="fb-open">Enviar sugerencia</button>
     <button type="button" class="link" id="logout">Cerrar sesión</button>`;
+  bindPasswordCard();
   document.getElementById('fb-open').addEventListener('click', openFeedback);
   document.getElementById('sp-back').addEventListener('click', () => start());
   document.getElementById('logout').addEventListener('click', logout);
@@ -3294,9 +3359,13 @@ async function renderProfile() {
     </form>
     <div id="badges-box"></div>
     <button type="button" class="secondary" id="share-prog">Compartir mi progreso</button>
+    ${coachCardHtml()}
     ${themeCardHtml()}
+    ${passwordCardHtml()}
     <button type="button" class="secondary" id="fb-open">Enviar sugerencia</button>
     <button type="button" class="link" id="logout">Cerrar sesión</button>`;
+  bindPasswordCard();
+  bindCoachCard();
   document.getElementById('fb-open').addEventListener('click', openFeedback);
   document.getElementById('logout').addEventListener('click', logout);
   bindThemeCard();
@@ -4071,7 +4140,18 @@ async function renderResults(studentId, studentName) {
     <section><h2 class="sec">Entrenos y duración</h2><div id="r-sess"><p class="muted">Cargando…</p></div></section>
     <section><h2 class="sec">Comentar un entreno</h2><div id="r-cm"><p class="muted">Cargando…</p></div></section>
     <h2 class="sec" style="margin:0">Resultados por ejercicio</h2>
-    <div id="r-list"><p class="muted">Cargando…</p></div>`;
+    <div id="r-list"><p class="muted">Cargando…</p></div>
+    <section class="card"><h2 class="sec" style="margin-top:0">Gestión del alumno</h2>
+      <p class="muted">Si dejas de entrenarlo, desvincúlalo. Dejarás de verlo en tu lista; él conserva su historial.</p>
+      <div id="r-unmsg" class="msg hidden"></div>
+      <button type="button" class="secondary" id="r-unlink">Dar de baja a este alumno</button>
+    </section>`;
+  document.getElementById('r-unlink').addEventListener('click', async () => {
+    if (!confirm('¿Dar de baja a ' + studentName + '? Dejarás de ver sus entrenos y resultados.')) return;
+    const { error } = await db.rpc('unlink_student', { p_student: studentId });
+    if (error) return showMessage('r-unmsg', friendlyError(error) + ' (¿has ejecutado cuenta-y-alumnos.sql en Supabase?)');
+    start();
+  });
   document.getElementById('back').addEventListener('click', start);
   document.getElementById('r-report').addEventListener('click', () => openReportSheet(studentId, studentName));
   loadMeasures('r-meas', studentId, false);

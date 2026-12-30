@@ -403,7 +403,9 @@ async function renderCoach(profile) {
       <div class="stat"><b id="st-plans">–</b><span>Planes</span></div>
     </div>
     <div id="today-panel" class="stack"></div>
+    <div id="notes-panel" class="stack"></div>
     <button type="button" class="primary big" id="new-plan">${ICONS.plus}Nuevo plan</button>
+    <button type="button" class="secondary big" id="go-weekly">Resumen semanal</button>
     <section>
       <h2 class="sec">Mis alumnos</h2>
       <div id="students" class="list"><p class="muted">Cargando…</p></div>
@@ -420,6 +422,8 @@ async function renderCoach(profile) {
 
   document.getElementById('new-plan').addEventListener('click', () => { draft = null; renderPlanEditor(); });
   loadCoachOverview();
+  loadStudentNotesPanel();
+  document.getElementById('go-weekly').addEventListener('click', renderWeekly);
 
   document.getElementById('copy').addEventListener('click', async (event) => {
     try {
@@ -430,7 +434,7 @@ async function renderCoach(profile) {
     }
   });
 
-  db.from('plans').select('id').eq('coach_id', profile.id).then(({ data }) => {
+  db.from('plans').select('id').eq('coach_id', profile.id).neq('name', FREE_PLAN).then(({ data }) => {
     const el = document.getElementById('st-plans');
     if (el && data) el.textContent = data.length;
   });
@@ -1445,6 +1449,7 @@ async function renderPlans(notice) {
   const { data, error } = await queryPlansWithFallback((cal) => db
     .from('plans')
     .select('id, name, student_id, created_at, student:profiles!plans_student_id_fkey(name), plan_days(id, position, title, ' + (cal ? 'weekdays, ' : '') + 'plan_exercises(id, position, exercise_id, method, sets, reps, rest_seconds, note, exercises(name)))')
+    .neq('name', FREE_PLAN)
     .order('created_at', { ascending: false }));
   const box = document.getElementById('plans');
   if (error) {
@@ -1494,6 +1499,173 @@ async function renderPlans(notice) {
       return;
     }
     await renderPlans('Plan borrado.');
+  });
+}
+
+// ---------- entreno libre, notas del alumno, comentarios y resumen semanal ----------
+const FREE_PLAN = 'Entreno libre';
+const freeSqlHint = ' (¿has ejecutado el archivo entreno-libre-y-notas.sql en Supabase?)';
+
+function startFreeWorkout() {
+  const picked = [];
+  renderLibrary({
+    pick: (ex) => { picked.push(ex); },
+    onDone: async () => {
+      if (!picked.length) return start();
+      root.innerHTML = '<p class="muted" style="padding:24px 0">Preparando tu entreno…</p>';
+      const { data, error } = await db.rpc('create_free_workout', { p_exercises: picked.map((e) => e.id) });
+      if (error || !data) {
+        root.innerHTML = `<div class="top"><h1>Entreno libre</h1></div><div class="msg">${esc(friendlyError(error || {}))}${esc(freeSqlHint)}</div><button type="button" class="secondary" id="fw-back">Volver</button>`;
+        document.getElementById('fw-back').addEventListener('click', () => start());
+        return;
+      }
+      renderWorkout(data);
+    },
+  });
+}
+
+async function sendStudentNote(peId, body) {
+  return db.from('student_notes').insert({ student_id: me.id, plan_exercise_id: peId, body });
+}
+
+async function loadCoachComments() {
+  const box = document.getElementById('cm-box');
+  if (!box || !me) return;
+  const since = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+  const { data, error } = await db.from('workout_comments').select('id, performed_on, body, created_at').eq('student_id', me.id).gte('performed_on', since).order('created_at', { ascending: false }).limit(5);
+  if (error || !data || !data.length || !document.getElementById('cm-box')) return;
+  let seen = [];
+  try { seen = JSON.parse(localStorage.getItem('cm_seen') || '[]'); } catch (e) { seen = []; }
+  const fresh = data.filter((c) => !seen.includes(c.id));
+  if (!fresh.length) return;
+  box.innerHTML = fresh.map((c) => `<div class="cm-card" data-id="${esc(c.id)}"><p class="eyebrow">Tu entrenador te comenta</p><p class="cm-body">${esc(c.body)}</p><div class="cm-foot"><span class="muted">Entreno del ${esc(shortDate(c.performed_on))}</span><button type="button" class="link cm-ok">Entendido</button></div></div>`).join('');
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('.cm-ok'); if (!b) return;
+    const card = b.closest('.cm-card');
+    try { seen.push(card.dataset.id); localStorage.setItem('cm_seen', JSON.stringify(seen.slice(-60))); } catch (err) { /* nada */ }
+    card.remove();
+  });
+}
+
+async function loadStudentNotesPanel() {
+  const box = document.getElementById('notes-panel');
+  if (!box) return;
+  const since = new Date(Date.now() - 14 * 86400000).toISOString();
+  const { data, error } = await db.from('student_notes').select('id, student_id, plan_exercise_id, body, created_at').gte('created_at', since).order('created_at', { ascending: false }).limit(8);
+  if (error || !data || !data.length || !document.getElementById('notes-panel')) return;
+  const sIds = [...new Set(data.map((n) => n.student_id))];
+  const [pr, er] = await Promise.all([
+    db.from('profiles').select('id, name, avatar_url').in('id', sIds),
+    db.from('plan_exercises').select('id, exercises(name)').in('id', [...new Set(data.map((n) => n.plan_exercise_id))]),
+  ]);
+  const who = {}; (pr.data || []).forEach((p) => { who[p.id] = p; });
+  const exn = {}; (er.data || []).forEach((e) => { exn[e.id] = e.exercises && e.exercises.name; });
+  box.innerHTML = `<section><h2 class="sec">Notas de tus alumnos</h2><div class="list">${data.map((n) => {
+    const p = who[n.student_id] || { name: 'Alumno' };
+    return `<div class="list-row student-row" data-id="${esc(n.student_id)}" data-name="${esc(p.name || 'Alumno')}" role="button" tabindex="0">${avatarHtml(p.name, p.avatar_url)}<div class="grow"><strong>${esc(p.name || 'Alumno')}</strong><span class="muted">${esc(exn[n.plan_exercise_id] || 'Ejercicio')} · ${esc(shortDate(String(n.created_at).slice(0, 10)))}</span><span class="nt-body">${esc(n.body)}</span></div><span class="chev">${ICONS.chevron}</span></div>`;
+  }).join('')}</div></section>`;
+  box.onclick = (e) => { const r = e.target.closest('.student-row'); if (r) renderResults(r.dataset.id, r.dataset.name); };
+}
+
+async function fillCommentBox(box, studentId) {
+  const sr = await db.from('workout_sessions').select('performed_on').eq('student_id', studentId).order('started_at', { ascending: false }).limit(8);
+  const dates = [...new Set((sr.data || []).map((x) => x.performed_on))];
+  if (!dates.length) { box.innerHTML = '<p class="muted">Cuando el alumno termine un entreno podrás comentárselo aquí.</p>'; return; }
+  const cr = await db.from('workout_comments').select('id, performed_on, body').eq('student_id', studentId).eq('coach_id', me.id).order('created_at', { ascending: false }).limit(4);
+  const old = (cr.data || []).map((c) => `<p class="note-line"><span class="muted">${esc(shortDate(c.performed_on))}</span> ${esc(c.body)}</p>`).join('');
+  box.innerHTML = `<div class="card"><label>Entreno<select id="cm-date">${dates.map((d) => `<option value="${esc(d)}">${esc(shortDate(d))}</option>`).join('')}</select></label>
+    <label>Comentario<textarea id="cm-text" rows="2" placeholder="Ej.: ¡Buen trabajo! Sube 2 kg en la sentadilla la próxima vez."></textarea></label>
+    <div id="cm-msg" class="msg hidden"></div><button type="button" class="primary" id="cm-send">Enviar comentario</button><div id="cm-old">${old}</div></div>`;
+  box.querySelector('#cm-send').addEventListener('click', async (ev) => {
+    const body = box.querySelector('#cm-text').value.trim(); if (!body) return;
+    const b = ev.currentTarget; setBusy(b, true, 'Enviando…');
+    const { error } = await db.from('workout_comments').insert({ coach_id: me.id, student_id: studentId, performed_on: box.querySelector('#cm-date').value, body });
+    setBusy(b, false, 'Enviar comentario');
+    if (error) return showMessage('cm-msg', friendlyError(error) + freeSqlHint);
+    box.querySelector('#cm-old').insertAdjacentHTML('afterbegin', `<p class="note-line"><span class="muted">${esc(shortDate(box.querySelector('#cm-date').value))}</span> ${esc(body)}</p>`);
+    box.querySelector('#cm-text').value = '';
+    showMessage('cm-msg', 'Comentario enviado ✓. El alumno lo verá al abrir la app.', 'ok');
+  });
+}
+
+// ----- resumen semanal -----
+function weekDates() {
+  const d = new Date(); const mon = new Date(d); mon.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return Array.from({ length: 7 }, (_, i) => { const x = new Date(mon); x.setDate(mon.getDate() + i); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); });
+}
+async function gatherWeekly() {
+  const { data, error } = await db.rpc('coach_overview', { p_today: localDate() });
+  if (error) throw error;
+  const week = weekDates(); const today = localDate();
+  const rows = (data || []).map((r) => {
+    const dates = r.dates || []; const set = new Set(dates);
+    const marks = week.map((d) => set.has(d));
+    const last = dates.reduce((m, x) => (x > m ? x : m), '');
+    return { id: r.id, name: r.name || 'Sin nombre', avatar_url: r.avatar_url, marks, days: marks.filter(Boolean).length, last, since: last ? dayNum(today) - dayNum(last) : null, streak: computeStreak(dates, today).current, prs: (r.prs || []).length, prList: r.prs || [] };
+  }).sort((a, b) => b.days - a.days || a.name.localeCompare(b.name, 'es'));
+  return { week, rows };
+}
+function weeklyText(W) {
+  const a = shortDate(W.week[0]), b = shortDate(W.week[6]);
+  const act = W.rows.filter((r) => r.days > 0).length;
+  const lines = W.rows.map((r) => `• ${r.name}: ${r.days} ${r.days === 1 ? 'día' : 'días'}${r.streak ? ' · racha ' + r.streak : ''}${r.prs ? ' · ' + r.prs + (r.prs === 1 ? ' récord' : ' récords') : ''}${r.days === 0 ? (r.since === null ? ' · sin entrenos aún' : ' · ' + r.since + ' días parado') : ''}`);
+  return `Resumen semanal (${a} – ${b})\n${act} de ${W.rows.length} alumnos han entrenado.\n\n${lines.join('\n')}`;
+}
+async function buildWeeklyPdf(W) {
+  const JsPDF = await loadJsPdf();
+  const doc = new JsPDF({ unit: 'mm', format: 'a4' });
+  const Wd = 210, M = 14, INK = '#0F141B', BLUE = '#5B8DEF', GREY = '#5B6575';
+  const range = shortDate(W.week[0]) + ' - ' + shortDate(W.week[6]);
+  let y = 0;
+  const header = () => { doc.setFillColor(INK); doc.rect(0, 0, Wd, 38, 'F'); doc.setFillColor(BLUE); doc.rect(0, 38, Wd, 1.4, 'F'); doc.setFont('helvetica', 'bold'); doc.setTextColor(BLUE); doc.setFontSize(9); doc.text('RESUMEN SEMANAL', M, 13); doc.setTextColor('#FFFFFF'); doc.setFontSize(22); doc.text(pdfTxt(me.name || 'Entrenador'), M, 25); doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.setTextColor('#B8C0CF'); doc.text(pdfTxt(range), M, 33); };
+  header(); y = 50;
+  const act = W.rows.filter((r) => r.days > 0).length, tot = W.rows.reduce((t, r) => t + r.days, 0), prs = W.rows.reduce((t, r) => t + r.prs, 0);
+  [[act + '/' + W.rows.length, 'alumnos activos'], [String(tot), 'entrenos en total'], [String(prs), 'récords']].forEach((t, i) => {
+    const w3 = (Wd - 2 * M - 8) / 3, x = M + i * (w3 + 4);
+    doc.setFillColor('#F1F4F9'); doc.roundedRect(x, y, w3, 22, 3, 3, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.setTextColor(INK); doc.text(t[0], x + w3 / 2, y + 11, { align: 'center' });
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(GREY); doc.text(t[1], x + w3 / 2, y + 17.5, { align: 'center' });
+  });
+  y += 32;
+  const head = () => { doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(GREY); doc.text('ALUMNO', M, y); ['L', 'M', 'X', 'J', 'V', 'S', 'D'].forEach((d, i) => doc.text(d, 86 + i * 9, y, { align: 'center' })); doc.text('RACHA', 158, y, { align: 'center' }); doc.text('RECORDS', 178, y, { align: 'center' }); doc.text('ULTIMO', Wd - M, y, { align: 'right' }); y += 3; doc.setDrawColor('#D5DAE3'); doc.line(M, y, Wd - M, y); y += 6; };
+  head();
+  W.rows.forEach((r) => {
+    if (y > 276) { doc.addPage(); y = 20; head(); }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(INK); doc.text(pdfTxt(r.name).slice(0, 26), M, y);
+    r.marks.forEach((m, i) => { if (m) { doc.setFillColor(BLUE); doc.circle(86 + i * 9, y - 1.2, 2.6, 'F'); } else { doc.setFillColor('#E4E8EF'); doc.circle(86 + i * 9, y - 1.2, 1.4, 'F'); } });
+    doc.setFont('helvetica', 'normal'); doc.setTextColor(INK); doc.text(String(r.streak || '-'), 158, y, { align: 'center' }); doc.text(String(r.prs || '-'), 178, y, { align: 'center' });
+    doc.setTextColor(r.days === 0 ? '#C23B2E' : GREY); doc.text(r.last ? pdfTxt(shortDate(r.last)) : 'nunca', Wd - M, y, { align: 'right' });
+    y += 9;
+  });
+  const pages = doc.getNumberOfPages();
+  for (let p = 1; p <= pages; p++) { doc.setPage(p); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor('#9AA1AD'); doc.text('Generado el ' + new Date().toLocaleDateString('es-ES') + ' con manappger', M, 290); doc.text('Pagina ' + p + ' de ' + pages, Wd - M, 290, { align: 'right' }); }
+  return { blob: doc.output('blob'), filename: 'Resumen semanal ' + W.week[0] + '.pdf' };
+}
+async function renderWeekly() {
+  hideNav();
+  root.innerHTML = `<div class="top"><h1>Resumen semanal</h1><button type="button" class="back" id="back" aria-label="Volver">←</button></div><div id="wk-msg" class="msg hidden"></div><div id="wk-body"><p class="muted">Cargando…</p></div>`;
+  document.getElementById('back').addEventListener('click', () => start());
+  let W;
+  try { W = await gatherWeekly(); } catch (e) { document.getElementById('wk-body').innerHTML = ''; return showMessage('wk-msg', friendlyError(e) + tplSqlHint); }
+  const act = W.rows.filter((r) => r.days > 0).length, tot = W.rows.reduce((t, r) => t + r.days, 0), prs = W.rows.reduce((t, r) => t + r.prs, 0);
+  const names = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+  document.getElementById('wk-body').innerHTML = `
+    <p class="muted">${esc(shortDate(W.week[0]))} – ${esc(shortDate(W.week[6]))}</p>
+    <div class="tiles"><div class="tile"><b>${act}<small>/${W.rows.length}</small></b><span>Activos</span></div><div class="tile"><b>${tot}</b><span>Entrenos</span></div><div class="tile ${prs ? 'good' : ''}"><b>${prs}</b><span>Récords</span></div></div>
+    <div class="list">${W.rows.map((r) => `<div class="list-row student-row wk-row" data-id="${esc(r.id)}" data-name="${esc(r.name)}" role="button" tabindex="0">${avatarHtml(r.name, r.avatar_url)}<div class="grow"><strong>${esc(r.name)}</strong><div class="wk-dots">${r.marks.map((m, i) => `<span class="${m ? 'on' : ''}">${names[i]}</span>`).join('')}</div><span class="muted">${r.days === 0 ? (r.since === null ? 'Aún sin entrenos' : r.since + ' días parado') : r.days + (r.days === 1 ? ' día' : ' días')}${r.streak ? ' · racha ' + r.streak : ''}${r.prs ? ' · 🏆 ' + r.prs : ''}</span></div></div>`).join('') || '<p class="muted">Aún no tienes alumnos.</p>'}</div>
+    <button type="button" class="primary big" id="wk-pdf">Descargar PDF</button>
+    <button type="button" class="secondary" id="wk-copy">Copiar como texto</button><div id="wk-out"></div>`;
+  const body = document.getElementById('wk-body');
+  body.addEventListener('click', (e) => { const r = e.target.closest('.wk-row'); if (r) renderResults(r.dataset.id, r.dataset.name); });
+  document.getElementById('wk-copy').addEventListener('click', async (ev) => { try { await navigator.clipboard.writeText(weeklyText(W)); ev.target.textContent = 'Copiado ✓ (pégalo en WhatsApp o email)'; } catch (e) { ev.target.textContent = 'No he podido copiar'; } });
+  document.getElementById('wk-pdf').addEventListener('click', async (ev) => {
+    const b = ev.currentTarget; setBusy(b, true, 'Generando…');
+    try {
+      const res = await buildWeeklyPdf(W);
+      const file = new File([res.blob], res.filename, { type: 'application/pdf' });
+      try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: res.filename }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+      const url = URL.createObjectURL(res.blob); const a = document.createElement('a'); a.href = url; a.download = res.filename; document.body.appendChild(a); a.click(); a.remove();
+    } catch (e) { showMessage('wk-msg', friendlyError(e)); } finally { setBusy(b, false, 'Descargar PDF'); }
   });
 }
 
@@ -1579,7 +1751,7 @@ function weekStripHtml(rows) {
 async function loadMyPlans() {
   const box = document.getElementById('my-plans');
   const [plansRes, lastRes, weekRes] = await Promise.all([
-    queryPlansWithFallback((cal) => db.from('plans').select('id, name, created_at, plan_days(id, position, title, ' + (cal ? 'weekdays, ' : '') + 'plan_exercises(id, position, sets, reps, exercises(name)))').eq('student_id', me.id).order('created_at', { ascending: false })),
+    queryPlansWithFallback((cal) => db.from('plans').select('id, name, created_at, plan_days(id, position, title, ' + (cal ? 'weekdays, ' : '') + 'plan_exercises(id, position, sets, reps, exercises(name)))').eq('student_id', me.id).neq('name', FREE_PLAN).order('created_at', { ascending: false })),
     db.from('set_logs').select('plan_exercise_id, performed_on').eq('student_id', me.id).order('performed_on', { ascending: false }).limit(1),
     fetchTrainingDates(me.id).catch(() => []),
   ]);
@@ -1591,7 +1763,9 @@ async function loadMyPlans() {
   }
   const data = plansRes.data;
   if (!data.length) {
-    box.innerHTML = `<div class="empty"><strong>Todavía no tienes plan</strong><p class="muted">Cuando tu entrenador te asigne uno, aparecerá aquí.</p></div>`;
+    box.innerHTML = `<div id="cm-box" class="stack"></div><div class="empty"><strong>Todavía no tienes plan</strong><p class="muted">Cuando tu entrenador te asigne uno, aparecerá aquí. Mientras tanto puedes entrenar por tu cuenta.</p></div><button type="button" class="primary big" id="free-wk">Entreno libre (sin plan)</button>`;
+    document.getElementById('free-wk').addEventListener('click', startFreeWorkout);
+    loadCoachComments();
     return;
   }
   const current = data[0];
@@ -1648,11 +1822,13 @@ async function loadMyPlans() {
     : stNow.trainedToday ? '¡Hoy ya cuenta! Sigue así.'
     : stNow.daysLeft <= 1 ? 'Hoy es tu último día para mantenerla' : `Tu mejor racha: ${Math.max(stNow.best, stNow.current)} días`;
   box.innerHTML = `
+    <div id="cm-box" class="stack"></div>
     <div class="streak2${stNow.current ? '' : ' off'}${stNow.current && !stNow.trainedToday && stNow.daysLeft <= 1 ? ' risk' : ''}">
       <div class="s2-ic">${FLAME_ICON}</div>
       <div><div class="s2-num"><b>${stNow.current}</b> ${stNow.current === 1 ? 'día seguido' : 'días seguidos'}</div><p class="muted">${esc(streakNote)}</p></div>
     </div>
     ${todayCard}
+    <button type="button" class="secondary big" id="free-wk">Entreno libre (sin plan)</button>
     <div class="tiles2">
       <div class="tile2"><span class="muted">Esta semana</span><div class="segs">${segs}</div><b>${doneWeek} de ${segTotal} ${segTotal === 1 ? 'entreno' : 'entrenos'}</b></div>
       <button type="button" class="tile2" id="home-rank" data-go="ranks"><span class="muted">Tu rango</span><b class="rk-val">Ver rangos</b><div class="rk-bar"><i style="width:0%"></i></div></button>
@@ -1672,6 +1848,8 @@ async function loadMyPlans() {
     }).catch(() => {});
   } else { const v = document.querySelector('#home-rank .rk-val'); if (v) v.textContent = 'Completa tu perfil'; }
   document.getElementById('home-rank')?.addEventListener('click', () => { const b = document.querySelector('[data-nav="ranks"]'); if (b) b.click(); });
+  document.getElementById('free-wk')?.addEventListener('click', startFreeWorkout);
+  loadCoachComments();
   const open = (el) => { const b = el && el.closest('.day-btn'); if (b) renderWorkout(b.dataset.day); };
   box.addEventListener('click', (event) => open(event.target));
   box.addEventListener('keydown', (event) => { if (event.key === 'Enter') open(event.target); });
@@ -2181,6 +2359,11 @@ async function renderWorkout(dayId) {
     .in('plan_exercise_id', day.plan_exercises.map((e) => e.id))
     .eq('student_id', me.id)
     .order('created_at', { ascending: false });
+  const myNotes = {};
+  try {
+    const mn = await db.from('student_notes').select('plan_exercise_id, body, created_at').in('plan_exercise_id', day.plan_exercises.map((e) => e.id)).eq('student_id', me.id).order('created_at', { ascending: false });
+    (mn.data || []).forEach((n) => { (myNotes[n.plan_exercise_id] = myNotes[n.plan_exercise_id] || []).push(n); });
+  } catch (e) { /* tabla aún sin crear */ }
   const notesFor = {};
   (coachNotes || []).forEach((n) => { if (!notesFor[n.plan_exercise_id]) notesFor[n.plan_exercise_id] = n; });
   document.getElementById('w-title').textContent = 'Día ' + day.position + ' · ' + day.title;
@@ -2236,6 +2419,10 @@ async function renderWorkout(dayId) {
         <button type="button" class="how" data-ex="${esc(it.id)}">▶ Ver cómo se hace</button>
         ${it.note ? `<p>${esc(it.note)}</p>` : ''}
         ${notesFor[it.id] ? `<p class="coach-note"><strong>Tu entrenador:</strong> ${esc(notesFor[it.id].body)}</p>` : ''}
+        <details class="my-note" data-pe="${esc(it.id)}"><summary>Nota para mi entrenador${(myNotes[it.id] || []).length ? ' ✓' : ''}</summary>
+          <div class="mn-list">${(myNotes[it.id] || []).slice(0, 2).map((n) => `<p class="note-line"><span class="muted">${esc(shortDate(String(n.created_at).slice(0, 10)))}</span> ${esc(n.body)}</p>`).join('')}</div>
+          <textarea rows="2" placeholder="Ej.: me dolía el hombro, subí 2 kg, no pude terminar la última serie…" aria-label="Nota para tu entrenador"></textarea>
+          <button type="button" class="secondary send-note">Enviar nota</button><div class="mn-msg muted"></div></details>
         ${it.exercises.warning ? `<p class="ex-warn">${esc(it.exercises.warning)}</p>` : ''}
         ${rec ? `<p class="rec-line">🏆 Tu récord: <strong>${esc(rec.text)}</strong> <span class="muted">(${esc(shortDate(rec.date))})</span></p>` : ''}
         <p class="muted">${prev ? 'Última vez (' + esc(shortDate(prev.date)) + '): ' + esc(prevSets.map((s) => formatSet(type, s)).join(' · ')) : 'Primera vez con este ejercicio.'}</p>
@@ -2268,6 +2455,18 @@ async function renderWorkout(dayId) {
   });
 
   document.getElementById('w-list').addEventListener('click', async (event) => {
+    const sn = event.target.closest('.send-note');
+    if (sn) {
+      const det = sn.closest('.my-note'); const ta = det.querySelector('textarea'); const body = ta.value.trim(); if (!body) return;
+      setBusy(sn, true, 'Enviando…');
+      const { error: nErr } = await sendStudentNote(det.dataset.pe, body);
+      setBusy(sn, false, 'Enviar nota');
+      const msg = det.querySelector('.mn-msg');
+      if (nErr) { msg.textContent = friendlyError(nErr) + freeSqlHint; return; }
+      det.querySelector('.mn-list').insertAdjacentHTML('afterbegin', `<p class="note-line"><span class="muted">${esc(shortDate(localDate()))}</span> ${esc(body)}</p>`);
+      ta.value = ''; msg.textContent = 'Nota enviada ✓ Tu entrenador la verá.';
+      return;
+    }
     const ok = event.target.closest('.setok');
     if (ok) {
       const card = ok.closest('.w-ex');
@@ -3643,11 +3842,13 @@ async function renderResults(studentId, studentName) {
     <section><h2 class="sec">Medidas y peso</h2><div id="r-meas"></div></section>
     <section><h2 class="sec">Evolución</h2><div id="r-prog"><p class="muted">Cargando…</p></div></section>
     <section><h2 class="sec">Entrenos y duración</h2><div id="r-sess"><p class="muted">Cargando…</p></div></section>
+    <section><h2 class="sec">Comentar un entreno</h2><div id="r-cm"><p class="muted">Cargando…</p></div></section>
     <h2 class="sec" style="margin:0">Resultados por ejercicio</h2>
     <div id="r-list"><p class="muted">Cargando…</p></div>`;
   document.getElementById('back').addEventListener('click', start);
   document.getElementById('r-report').addEventListener('click', () => openReportSheet(studentId, studentName));
   loadMeasures('r-meas', studentId, false);
+  fillCommentBox(document.getElementById('r-cm'), studentId);
   fillProgress(document.getElementById('r-prog'), studentId);
   (async () => {
     const box = document.getElementById('r-sess');
@@ -3685,6 +3886,9 @@ async function renderResults(studentId, studentName) {
   if (!plans.length) { list.innerHTML = '<p class="muted">Este alumno todavía no tiene planes. Crea uno desde el inicio con Nuevo plan.</p>'; return; }
 
   const ids = plans.flatMap((p) => p.plan_days.flatMap((d) => d.plan_exercises.map((e) => e.id)));
+  const stuRes = await db.from('student_notes').select('plan_exercise_id, body, created_at').eq('student_id', studentId).in('plan_exercise_id', ids).order('created_at', { ascending: false });
+  const stuBy = {};
+  (stuRes.data || []).forEach((n) => { (stuBy[n.plan_exercise_id] = stuBy[n.plan_exercise_id] || []).push(n); });
   const [logRes, noteRes] = await Promise.all([
     db.from('set_logs').select('plan_exercise_id, performed_on, set_number, weight, reps, seconds').in('plan_exercise_id', ids).eq('student_id', studentId).order('performed_on', { ascending: false }),
     db.from('coach_notes').select('id, plan_exercise_id, body, created_at').eq('student_id', studentId).eq('coach_id', me.id).order('created_at', { ascending: false }),
@@ -3721,6 +3925,7 @@ async function renderResults(studentId, studentName) {
             <p class="muted">Objetivo: ${esc(e.sets)} × ${esc(e.reps)}${e.method && e.method !== 'Normal' ? ' · ' + esc(e.method) : ''}</p>
             ${sess[0] ? `<p>${esc(shortDate(sess[0].date))}: ${esc(fmt(sess[0]))}</p>` : '<p class="muted">Aún no hay registros.</p>'}
             ${sess[1] ? `<p class="muted">${esc(shortDate(sess[1].date))}: ${esc(fmt(sess[1]))}</p>` : ''}
+            ${(stuBy[e.id] || []).slice(0, 3).map((n) => `<p class="note-line stu-note"><strong>${esc(studentName.split(' ')[0])}:</strong> ${esc(n.body)} <span class="muted">${esc(shortDate(String(n.created_at).slice(0, 10)))}</span></p>`).join('')}
             <div class="notes">${(notesBy[e.id] || []).slice(0, 3).map(noteHtml).join('')}</div>
             <label>Observación<input type="text" class="note-in" placeholder="Ej.: sube peso la próxima semana"></label>
             <button type="button" class="secondary add-note">Guardar observación</button>

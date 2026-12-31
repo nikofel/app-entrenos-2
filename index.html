@@ -596,6 +596,12 @@ textarea#cm-text { width: 100%; box-sizing: border-box; border-radius: 12px; bor
 .g-steps { margin: 6px 0 8px 18px; padding: 0; font-size: 14px; line-height: 1.5; color: var(--text-2); }
 .g-steps li { margin-bottom: 4px; }
 .g-err { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.pill.risk-3 { background: color-mix(in srgb, #E5484D 22%, transparent); color: #FF8A8E; }
+.pill.risk-2 { background: color-mix(in srgb, var(--accent-2) 22%, transparent); color: var(--accent-2); }
+html[data-theme="light"] .pill.risk-3 { color: #B42318; }
+.tile.warn b { color: #FF8A8E; }
+html[data-theme="light"] .tile.warn b { color: #B42318; }
+.risk { display: flex; flex-direction: column; gap: 10px; }
 .theme-seg { display: flex; gap: 6px; }
 .theme-seg button { flex: 1; height: 40px; border-radius: 12px; border: 1px solid var(--field-line); background: var(--field); color: var(--muted); font-weight: 600; }
 .theme-seg button.on { background: var(--accent); color: var(--on-accent); border-color: transparent; }

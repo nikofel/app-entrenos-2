@@ -4118,6 +4118,62 @@ function directorMetrics(data, ym) {
     plans: coaches.reduce((t, c) => t + Number(c.plans_period || 0), 0), noPlan: all.filter((s) => !s.has_plan).length };
 }
 
+function riskOf(student, today) {
+  const t = dayNum(today);
+  const ago = (d) => t - dayNum(d);
+  const dates = student.dates || [];
+  const recent = dates.filter((d) => ago(d) >= 0 && ago(d) < 14).length;
+  const base = dates.filter((d) => ago(d) >= 14 && ago(d) < 56).length;
+  const baseWk = base / 6, recentWk = recent / 2;
+  const lastAgo = student.last ? ago(student.last) : null;
+  if (base === 0 && recent === 0) {
+    if (!student.last && student.has_plan) return { level: 2, label: 'Aún no ha entrenado', detail: 'Tiene plan pero no ha registrado ningún entreno.', baseWk, recentWk, lastAgo };
+    if (student.last && lastAgo >= 56) return { level: 3, label: 'Abandonó', detail: 'Hace ' + lastAgo + ' días que no entrena.', baseWk, recentWk, lastAgo };
+    return null;
+  }
+  const drop = baseWk > 0 ? (baseWk - recentWk) / baseWk : 0;
+  if (baseWk >= 0.5 && recent === 0) return { level: 3, label: 'Ha parado', detail: 'Entrenaba ' + fmtWk(baseWk) + ' días/semana y lleva ' + (lastAgo === null ? '2+ semanas' : lastAgo + ' días') + ' sin entrenar.', baseWk, recentWk, lastAgo };
+  if (baseWk >= 1.5 && drop >= 0.6) return { level: 3, label: 'Cae mucho', detail: 'De ' + fmtWk(baseWk) + ' a ' + fmtWk(recentWk) + ' días/semana.', baseWk, recentWk, lastAgo };
+  if (baseWk >= 1 && drop >= 0.4) return { level: 2, label: 'Se enfría', detail: 'De ' + fmtWk(baseWk) + ' a ' + fmtWk(recentWk) + ' días/semana.', baseWk, recentWk, lastAgo };
+  return null;
+}
+function riskText(list) {
+  return 'Socios en riesgo de abandono (' + list.length + ')\n\n' + list.map((r) => '• ' + r.name + ' (' + r.coach + '): ' + r.risk.label + '. ' + r.risk.detail).join('\n');
+}
+async function loadRiskPanel() {
+  const box = document.getElementById('dir-risk');
+  if (!box) return;
+  box.innerHTML = '<p class="muted">Calculando riesgo de abandono…</p>';
+  const today = localDate();
+  const d0 = new Date(); d0.setDate(d0.getDate() - 56);
+  const from = d0.getFullYear() + '-' + String(d0.getMonth() + 1).padStart(2, '0') + '-' + String(d0.getDate()).padStart(2, '0');
+  const { data, error } = await db.rpc('director_overview', { p_from: from, p_to: today });
+  if (!document.getElementById('dir-risk')) return;
+  if (error || !data) { box.innerHTML = ''; return; }
+  const all = [];
+  let total = 0;
+  (data.coaches || []).forEach((c) => (c.students || []).forEach((st) => {
+    total += 1;
+    const risk = riskOf(st, today);
+    if (risk) all.push({ id: st.id, name: st.name || 'Sin nombre', avatar_url: st.avatar_url, coach: c.name || 'Entrenador', risk });
+  }));
+  all.sort((a, b) => b.risk.level - a.risk.level || (b.risk.baseWk - b.risk.recentWk) - (a.risk.baseWk - a.risk.recentWk));
+  if (!total) { box.innerHTML = ''; return; }
+  const high = all.filter((r) => r.risk.level === 3).length;
+  box.innerHTML = `<section class="risk">
+    <h2 class="sec">Socios en riesgo de abandono</h2>
+    <div class="tiles"><div class="tile ${high ? 'warn' : 'good'}"><b>${all.length}<small>/${total}</small></b><span>En riesgo</span></div>
+      <div class="tile"><b>${high}</b><span>Riesgo alto</span></div>
+      <div class="tile"><b>${total ? Math.round((1 - all.length / total) * 100) : 100}<small>%</small></b><span>Estables</span></div></div>
+    <p class="muted">Compara los últimos 14 días con las 6 semanas anteriores. Es una señal para llamar o escribir al socio antes de que se dé de baja.</p>
+    ${all.length ? `<div class="list">${all.slice(0, 12).map((r) => `<div class="list-row">${avatarHtml(r.name, r.avatar_url)}<div class="grow"><strong>${esc(r.name)}</strong><span class="muted">${esc(r.coach)} · ${esc(r.risk.detail)}</span></div><span class="pill risk-${r.risk.level}">${esc(r.risk.label)}</span></div>`).join('')}</div>
+      ${all.length > 12 ? `<p class="muted">Y ${all.length - 12} más en la lista copiada.</p>` : ''}
+      <button type="button" class="secondary" id="risk-copy">Copiar lista para enviar</button>` : '<div class="empty"><strong>Todo en orden</strong><p class="muted">Ningún socio muestra señales de abandono ahora mismo.</p></div>'}
+  </section>`;
+  const cp = document.getElementById('risk-copy');
+  if (cp) cp.addEventListener('click', async (e) => { try { await navigator.clipboard.writeText(riskText(all)); e.target.textContent = 'Copiada ✓'; } catch (err) { e.target.textContent = 'No he podido copiar'; } });
+}
+
 async function renderDirector(profile) {
   const body = document.getElementById('body');
   const months = reportMonths(7);
@@ -4125,6 +4181,7 @@ async function renderDirector(profile) {
     <div class="card code-card" id="gym-card"><p class="eyebrow">Tu gimnasio</p><strong class="gym-name" id="gym-name">…</strong>
       <p class="muted">Código para que los entrenadores se unan:</p><div class="code" id="gym-code">······</div>
       <button type="button" class="secondary" id="gym-copy">Copiar código</button></div>
+    <div id="dir-risk" class="stack"></div>
     <label>Periodo<select id="dir-month">${months.map((o) => `<option value="${o.value}">${esc(o.label)}</option>`).join('')}</select></label>
     <div id="dir-msg" class="msg hidden"></div>
     <div id="dir-out" class="stack"><p class="muted">Cargando…</p></div>`;
@@ -4177,6 +4234,7 @@ async function renderDirector(profile) {
     });
   };
   document.getElementById('dir-month').addEventListener('change', load);
+  loadRiskPanel();
   document.getElementById('gym-copy').addEventListener('click', async (e) => {
     const c = document.getElementById('gym-code').textContent;
     try { await navigator.clipboard.writeText(c); e.target.textContent = 'Copiado ✓'; } catch (err) { e.target.textContent = c; }

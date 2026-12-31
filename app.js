@@ -492,6 +492,341 @@ async function renderHome(user) {
 }
 
 
+// ---------- bienestar diario y semáforo de carga ----------
+const WELL_Q = [
+  { k: 'sleep', label: 'Sueño', lo: 'Muy mal', hi: 'Muy bien' },
+  { k: 'fatigue', label: 'Cansancio', lo: 'Nada', hi: 'Agotado' },
+  { k: 'soreness', label: 'Agujetas o dolor', lo: 'Nada', hi: 'Muy fuerte' },
+];
+const WELL_SQL = ' (¿has ejecutado bienestar-y-tests.sql en Supabase?)';
+const wellReady = (r) => (r.sleep + (6 - r.fatigue) + (6 - r.soreness)) / 3;
+function isoDaysAgo(n) {
+  const d = new Date(); d.setDate(d.getDate() - n);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+const TL_CLS = ['n', 'g', 'a', 'r'];
+const TL_NAME = ['Sin datos', 'Verde', 'Ámbar', 'Rojo'];
+
+async function loadWellnessCard() {
+  const box = document.getElementById('well-box');
+  if (!box) return;
+  const r = await db.from('wellness_checkins').select('sleep, fatigue, soreness').eq('student_id', me.id).eq('day', localDate()).maybeSingle();
+  if (!document.getElementById('well-box')) return;
+  if (r.error) { box.innerHTML = ''; return; }
+  let row = r.data;
+  const draw = (editing) => {
+    if (row && !editing) {
+      const sc = wellReady(row);
+      box.innerHTML = `<div class="card well-done"><span class="tl ${sc >= 3 ? 'g' : sc >= 2.4 ? 'a' : 'r'}"></span><div class="grow"><strong>Check-in de hoy hecho</strong><span class="muted">Sueño ${row.sleep}/5 · Cansancio ${row.fatigue}/5 · Dolor ${row.soreness}/5</span></div><button type="button" class="link" id="well-edit">Cambiar</button></div>`;
+      document.getElementById('well-edit').addEventListener('click', () => draw(true));
+      return;
+    }
+    const cur = row ? { ...row } : {};
+    box.innerHTML = `<div class="card well"><h2 class="sec" style="margin-top:0">¿Cómo llegas hoy?</h2><p class="muted">Tarda 10 segundos y ayuda a tu entrenador a ajustarte la carga.</p>
+      ${WELL_Q.map((q) => `<div class="well-q" data-k="${q.k}"><strong>${q.label}</strong><div class="well-chips">${[1, 2, 3, 4, 5].map((v) => `<button type="button" class="wchip${cur[q.k] === v ? ' on' : ''}" data-v="${v}" aria-label="${q.label}: ${v} de 5">${v}</button>`).join('')}</div><div class="well-ends"><span>${q.lo}</span><span>${q.hi}</span></div></div>`).join('')}
+      <div id="well-msg" class="msg hidden"></div>
+      <button type="button" class="primary" id="well-save">Guardar</button></div>`;
+    box.querySelectorAll('.wchip').forEach((b) => b.addEventListener('click', () => {
+      const q = b.closest('.well-q');
+      cur[q.dataset.k] = Number(b.dataset.v);
+      q.querySelectorAll('.wchip').forEach((x) => x.classList.toggle('on', x === b));
+    }));
+    document.getElementById('well-save').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      if (!cur.sleep || !cur.fatigue || !cur.soreness) return showMessage('well-msg', 'Responde las tres preguntas.');
+      setBusy(btn, true, 'Guardando…');
+      const { error } = await db.from('wellness_checkins').upsert({ student_id: me.id, day: localDate(), sleep: cur.sleep, fatigue: cur.fatigue, soreness: cur.soreness }, { onConflict: 'student_id,day' });
+      if (error) { setBusy(btn, false, 'Guardar'); return showMessage('well-msg', friendlyError(error) + WELL_SQL); }
+      row = { sleep: cur.sleep, fatigue: cur.fatigue, soreness: cur.soreness };
+      draw(false);
+    });
+  };
+  draw(false);
+}
+
+async function fetchTrafficData(ids) {
+  const from28 = isoDaysAgo(27), from14 = isoDaysAgo(13);
+  const [ses, rp, wl] = await Promise.all([
+    fetchAllRows(() => db.from('workout_sessions').select('student_id, performed_on, duration_seconds').in('student_id', ids).gte('performed_on', from28).order('started_at')).catch(() => []),
+    fetchAllRows(() => db.from('set_logs').select('student_id, performed_on, rpe').in('student_id', ids).gte('performed_on', from28).not('rpe', 'is', null).order('performed_on').order('id')).catch(() => []),
+    fetchAllRows(() => db.from('wellness_checkins').select('student_id, day, sleep, fatigue, soreness').in('student_id', ids).gte('day', from14).order('day')).catch(() => null),
+  ]);
+  const by = {};
+  ids.forEach((id) => { by[id] = { sessions: [], rpe: [], well: [] }; });
+  ses.forEach((x) => { if (by[x.student_id]) by[x.student_id].sessions.push(x); });
+  rp.forEach((x) => { if (by[x.student_id]) by[x.student_id].rpe.push(x); });
+  (wl || []).forEach((x) => { if (by[x.student_id]) by[x.student_id].well.push(x); });
+  by.__wellMissing = wl === null;
+  return by;
+}
+
+// Carga = esfuerzo (1-10) × minutos. Se compara la última semana con la media semanal de las 3 anteriores.
+function trafficOf(d, today) {
+  const t = dayNum(today);
+  const rpeBy = {};
+  (d.rpe || []).forEach((r) => { (rpeBy[r.performed_on] = rpeBy[r.performed_on] || []).push(Number(r.rpe)); });
+  let acute = 0, chronic = 0, nAll = 0, nChronic = 0;
+  (d.sessions || []).forEach((s) => {
+    const age = t - dayNum(s.performed_on);
+    if (age < 0 || age > 27) return;
+    nAll += 1;
+    const arr = rpeBy[s.performed_on];
+    const rpe = arr && arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 7;
+    const mins = Math.min(240, Math.max(10, (Number(s.duration_seconds) || 2700) / 60));
+    if (age <= 6) acute += rpe * mins; else { chronic += rpe * mins; nChronic += 1; }
+  });
+  let level = 0, acwr = null, ready = null;
+  const reasons = [];
+  const chronicWk = chronic / 3;
+  if (nAll >= 3 && nChronic >= 2 && chronicWk > 0) {
+    acwr = acute / chronicWk;
+    level = 1;
+    if (acwr > 1.5) { level = 3; reasons.push('La carga de esta semana es ×' + fmtWk(acwr) + ' su media de las 3 semanas anteriores.'); }
+    else if (acwr > 1.3) { level = 2; reasons.push('La carga de esta semana sube (×' + fmtWk(acwr) + ' su media).'); }
+  }
+  const w = (d.well || []).filter((x) => t - dayNum(x.day) >= 0 && t - dayNum(x.day) <= 6).sort((a, b) => (a.day < b.day ? 1 : -1));
+  if (w.length) {
+    level = Math.max(level, 1);
+    const last3 = w.slice(0, 3);
+    ready = last3.reduce((a, x) => a + wellReady(x), 0) / last3.length;
+    const latest = w[0];
+    if (latest.soreness >= 5 && t - dayNum(latest.day) <= 2) { level = 3; reasons.push('Refiere agujetas o dolor muy fuertes (' + shortDate(latest.day) + ').'); }
+    if (ready <= 2.0) { level = 3; reasons.push('Llega muy cargado: sueño, cansancio y molestias fuera de lo normal.'); }
+    else if (ready <= 2.6) { level = Math.max(level, 2); reasons.push('Llega justo de recuperación esta semana.'); }
+  }
+  if (!level) reasons.push('Aún no hay datos suficientes (check-ins del alumno o entrenos con duración).');
+  else if (level === 1) reasons.push('Todo dentro de lo normal.');
+  return { level, reasons, acwr, ready, nAll };
+}
+
+async function loadTrafficPanel() {
+  const box = document.getElementById('traffic-panel');
+  if (!box) return;
+  const { data: studs } = await selectStudents(me.id);
+  if (!document.getElementById('traffic-panel')) return;
+  if (!studs || !studs.length) { box.innerHTML = ''; return; }
+  const data = await fetchTrafficData(studs.map((s) => s.id));
+  if (!document.getElementById('traffic-panel')) return;
+  const today = localDate();
+  const list = studs.map((s) => ({ ...s, tf: trafficOf(data[s.id], today) })).sort((a, b) => b.tf.level - a.tf.level || String(a.name).localeCompare(String(b.name)));
+  const cnt = (l) => list.filter((x) => x.tf.level === l).length;
+  const row = (s) => `<div class="list-row student-row" data-id="${esc(s.id)}" data-name="${esc(s.name || 'Sin nombre')}" role="button" tabindex="0">${avatarHtml(s.name, s.avatar_url)}<div class="grow"><strong>${esc(s.name || 'Sin nombre')}</strong><span class="muted">${esc(s.tf.reasons[0])}</span></div><span class="pill tl-${s.tf.level}">${TL_NAME[s.tf.level]}</span></div>`;
+  const hot = list.filter((s) => s.tf.level >= 2), rest = list.filter((s) => s.tf.level < 2);
+  box.innerHTML = `<section><h2 class="sec">Semáforo de carga y bienestar</h2>
+    <div class="tiles"><div class="tile ${cnt(3) ? 'warn' : ''}"><b>${cnt(3)}</b><span>Rojo</span></div><div class="tile"><b>${cnt(2)}</b><span>Ámbar</span></div><div class="tile"><b>${cnt(1)}</b><span>Verde</span></div></div>
+    ${data.__wellMissing ? '<p class="muted">Falta activar el check-in diario.' + esc(WELL_SQL) + '</p>' : ''}
+    ${hot.length ? `<div class="list">${hot.map(row).join('')}</div>` : '<p class="muted">Nadie en rojo ni en ámbar ahora mismo.</p>'}
+    ${rest.length ? `<details class="ex"><summary>Ver el resto (${rest.length})</summary><div class="list">${rest.map(row).join('')}</div></details>` : ''}
+    <details class="ex"><summary>¿Cómo se calcula?</summary><p class="muted">Carga de cada entreno = esfuerzo (1 a 10) × minutos. Si el alumno no marca esfuerzo, se supone 7. Se compara la última semana con la media semanal de las 3 anteriores: más de ×1,3 es ámbar y más de ×1,5 es rojo. El bienestar sale del check-in diario del alumno (sueño, cansancio y dolor). Es una ayuda para decidir, no un diagnóstico.</p></details></section>`;
+  const open = (el) => { const r = el && el.closest('.student-row'); if (r) renderResults(r.dataset.id, r.dataset.name); };
+  box.onclick = (e) => open(e.target);
+  box.onkeydown = (e) => { if (e.key === 'Enter') open(e.target); };
+}
+
+async function fillTrafficBox(box, studentId) {
+  const data = await fetchTrafficData([studentId]);
+  const d = data[studentId];
+  const tf = trafficOf(d, localDate());
+  const wl = [...d.well].sort((a, b) => (a.day < b.day ? 1 : -1)).slice(0, 7);
+  box.innerHTML = `<div class="card"><div class="tf-head"><span class="tl ${TL_CLS[tf.level]}"></span><strong>${TL_NAME[tf.level]}</strong></div>
+    ${tf.reasons.map((r) => `<p class="muted">${esc(r)}</p>`).join('')}
+    ${wl.length ? `<ul class="hx-list">${wl.map((x) => `<li><span class="muted">${esc(shortDate(x.day))}</span> Sueño ${x.sleep} · Cansancio ${x.fatigue} · Dolor ${x.soreness}</li>`).join('')}</ul>` : '<p class="muted">Este alumno aún no ha hecho ningún check-in diario.</p>'}</div>`;
+}
+
+// ---------- tests físicos ----------
+const LEVELS = ['Bajo', 'Medio', 'Alto', 'Muy alto'];
+const TESTS = [
+  { k: 'cmj', name: 'Salto vertical (CMJ)', unit: 'cm', dir: 1, sides: false, ref: { hombre: [30, 38, 46], mujer: [22, 29, 36] },
+    how: 'Manos en la cadera. Flexiona rápido y salta lo más alto posible, cayendo en el mismo sitio. Mídelo con una app de salto, una plataforma o marcando la pared. Haz 3 intentos y anota el mejor.' },
+  { k: 'broad', name: 'Salto horizontal', unit: 'cm', dir: 1, sides: false, ref: { hombre: [190, 215, 240], mujer: [145, 165, 190] },
+    how: 'Pies juntos tras una línea. Salta hacia delante todo lo que puedas ayudándote con los brazos y cae con los dos pies. Se mide desde la línea hasta el talón más atrasado. Mejor de 3.' },
+  { k: 'sprint20', name: 'Sprint 20 m', unit: 's', dec: 2, dir: -1, sides: false, ref: { hombre: [3.6, 3.3, 3.1], mujer: [3.9, 3.6, 3.3] },
+    how: 'Salida de pie y 20 metros a máxima velocidad. Lo ideal son células fotoeléctricas; con cronómetro manual hay más error. Mejor de 3, con 2 minutos de descanso entre intentos.' },
+  { k: 't505', name: 'Agilidad 5-0-5', unit: 's', dec: 2, dir: -1, sides: true, ref: { hombre: [3.0, 2.7, 2.5], mujer: [3.2, 2.9, 2.7] },
+    how: 'Corre 15 m, gira con un pie en la línea de giro y vuelve. Se cronometran los últimos 5 m de ida y los 5 m de vuelta (10 m en total). Hazlo girando sobre cada pierna: anota derecha e izquierda.' },
+  { k: 'hop', name: 'Salto a una pierna', unit: 'cm', dir: 1, sides: true, ref: null,
+    how: 'Sobre una sola pierna, salta hacia delante lo más lejos posible y cae sobre la misma pierna sin perder el equilibrio. Se mide hasta el talón. Mejor de 3 por pierna. Sirve para ver diferencias entre piernas.' },
+  { k: 'cooper', name: 'Test de Cooper (12 min)', unit: 'm', dir: 1, sides: false, ref: { hombre: [2200, 2400, 2800], mujer: [1800, 2200, 2700] },
+    how: 'Corre lo más lejos posible durante 12 minutos en una pista o recorrido medido. Anota los metros totales. Baremo orientativo de 20 a 29 años.' },
+  { k: 'plank', name: 'Plancha frontal', unit: 's', dir: 1, sides: false, ref: { hombre: [30, 60, 120], mujer: [30, 60, 120] },
+    how: 'Apoyado en antebrazos y puntas, cuerpo recto de cabeza a talones. Cronometra hasta que no puedas mantener la postura.' },
+  { k: 'pushups', name: 'Flexiones (máx.)', unit: 'reps', dir: 1, sides: false, ref: { hombre: [25, 40, 55], mujer: [10, 20, 35] },
+    how: 'Flexiones completas seguidas, pecho casi al suelo y cuerpo recto, sin parar. Cuenta las repeticiones válidas hasta que no puedas más.' },
+  { k: 'pullups', name: 'Dominadas (máx.)', unit: 'reps', dir: 1, sides: false, ref: { hombre: [3, 8, 14], mujer: [1, 3, 8] },
+    how: 'Dominadas estrictas, desde brazos estirados hasta la barbilla por encima de la barra, sin impulso. Cuenta las repeticiones válidas.' },
+];
+const fv = (t, v) => (t.dec ? Number(v).toFixed(t.dec).replace('.', ',') : fmtNum(v));
+const SIDE_LABEL = { r: 'Derecha', l: 'Izquierda' };
+const testVal = (r) => (r.value_left !== null && r.value_left !== undefined ? (Number(r.value) + Number(r.value_left)) / 2 : Number(r.value));
+function testLevel(t, sex, v) {
+  const th = t.ref && t.ref[sex];
+  if (!th) return null;
+  let i = 0;
+  th.forEach((x) => { if (t.dir > 0 ? v >= x : v <= x) i += 1; });
+  return i;
+}
+function testAsym(t, r) {
+  if (!t.sides || r.value_left === null || r.value_left === undefined) return null;
+  const a = Number(r.value), b = Number(r.value_left);
+  const mx = Math.max(a, b);
+  if (!mx) return null;
+  const pct = Math.round(Math.abs(a - b) / mx * 1000) / 10;
+  const rightWeaker = t.dir > 0 ? a < b : a > b;
+  return { pct, weak: pct === 0 ? '' : rightWeaker ? 'derecha' : 'izquierda', level: pct > 15 ? 3 : pct > 10 ? 2 : 1 };
+}
+const asymPill = (as) => (as ? `<span class="pill tl-${as.level}">Asimetría ${esc(fmtNum(as.pct))} %${as.weak && as.level > 1 ? ' · más débil la ' + esc(as.weak) : ''}</span>` : '');
+const lvBar = (lv) => `<div class="lvl" role="img" aria-label="Nivel ${LEVELS[lv]}">${LEVELS.map((n, i) => `<i class="${i <= lv ? 'on' : ''}"></i>`).join('')}</div>`;
+function testRefText(t, sex) {
+  const th = t.ref && t.ref[sex];
+  if (!th) return t.ref ? 'Completa el sexo en el perfil para ver el nivel.' : 'Para este test se compara una pierna con otra: más de un 10 % de diferencia merece atención.';
+  const u = ' ' + t.unit;
+  return t.dir > 0
+    ? `Referencia orientativa (adultos activos): Medio desde ${fmtNum(th[0])}${u} · Alto desde ${fmtNum(th[1])}${u} · Muy alto desde ${fmtNum(th[2])}${u}.`
+    : `Referencia orientativa (adultos activos): Medio hasta ${fmtNum(th[0])}${u} · Alto hasta ${fmtNum(th[1])}${u} · Muy alto hasta ${fmtNum(th[2])}${u}.`;
+}
+
+async function renderTests(studentId, studentName, onBack) {
+  hideNav();
+  root.innerHTML = `
+    <div class="top"><h1>Tests físicos</h1><button type="button" class="back" id="back" aria-label="Volver">←</button></div>
+    <p class="muted">${esc(studentName)}</p>
+    <div id="t-msg" class="msg hidden"></div>
+    <div class="mchips tchips" id="t-chips">${TESTS.map((t) => `<button type="button" class="mchip" data-k="${t.k}">${esc(t.name)}</button>`).join('')}</div>
+    <div id="t-body"><p class="muted">Cargando…</p></div>`;
+  document.getElementById('back').addEventListener('click', onBack);
+  const [pr, tr] = await Promise.all([
+    db.from('profiles').select('sex').eq('id', studentId).maybeSingle(),
+    db.from('fitness_tests').select('id, test_key, day, value, value_left, note').eq('student_id', studentId).order('day').order('created_at'),
+  ]);
+  if (tr.error) { document.getElementById('t-body').innerHTML = ''; return showMessage('t-msg', 'Los tests aún no están activados.' + friendlyError(tr.error) + ' (¿has ejecutado bienestar-y-tests.sql en Supabase?)'); }
+  const sex = pr.data && pr.data.sex;
+  let rows = tr.data || [];
+  let cur = TESTS[0].k;
+  const draw = () => {
+    const t = TESTS.find((x) => x.k === cur);
+    document.querySelectorAll('#t-chips .mchip').forEach((b) => b.classList.toggle('on', b.dataset.k === cur));
+    const rs = rows.filter((r) => r.test_key === cur);
+    const pts = rs.map((r) => ({ d: r.day, v: testVal(r) }));
+    const last = rs[rs.length - 1];
+    let head = '<p class="muted">Todavía no hay resultados de este test.</p>';
+    if (last) {
+      const v = testVal(last), lv = testLevel(t, sex, v), as = testAsym(t, last);
+      let delta = '';
+      if (pts.length >= 2) {
+        const dd = Math.round((v - pts[0].v) * 100) / 100;
+        const better = t.dir > 0 ? dd > 0 : dd < 0;
+        delta = `<p class="muted">Desde ${esc(shortDate(pts[0].d))}: <strong>${dd > 0 ? '+' : ''}${esc(fv(t, dd))} ${esc(t.unit)}</strong> ${dd === 0 ? '(igual)' : better ? '(mejora)' : '(empeora)'}</p>`;
+      }
+      head = `<div class="t-big">${esc(fv(t, v))} <small>${esc(t.unit)}</small></div>
+        ${last.value_left !== null && last.value_left !== undefined ? `<p class="muted">Derecha ${esc(fv(t, last.value))} · Izquierda ${esc(fv(t, last.value_left))} (media de ambas)</p>` : ''}
+        <p class="muted">${esc(shortDate(last.day))}</p>
+        ${lv !== null ? `${lvBar(lv)}<p><strong>${LEVELS[lv]}</strong></p>` : ''}
+        ${as ? `<p>${asymPill(as)}</p>` : ''}${delta}${measChartSvg(pts, t.unit)}`;
+    }
+    const hist = [...rs].reverse().slice(0, 10).map((r) => `<li><span class="muted">${esc(shortDate(r.day))}</span> ${r.value_left !== null && r.value_left !== undefined ? 'D ' + esc(fv(t, r.value)) + ' · I ' + esc(fv(t, r.value_left)) : esc(fv(t, r.value))} ${esc(t.unit)}${r.note ? ' · ' + esc(r.note) : ''} <button type="button" class="link tdel" data-id="${esc(r.id)}" aria-label="Borrar resultado">Borrar</button></li>`).join('');
+    document.getElementById('t-body').innerHTML = `
+      <div class="card">${head}<p class="muted t-ref">${esc(testRefText(t, sex))}</p>
+        <details class="ex"><summary>Cómo se hace este test</summary><p class="muted">${esc(t.how)}</p></details></div>
+      <details class="card m-add"><summary class="secondary">➕ Anotar un resultado</summary>
+        <div class="m-form">
+          <label>Fecha<input type="date" id="t-date" value="${localDate()}"></label>
+          ${t.sides ? `<label>${SIDE_LABEL.r} (${esc(t.unit)})<input type="text" inputmode="decimal" id="t-v" placeholder="Ej.: 2,65"></label><label>${SIDE_LABEL.l} (${esc(t.unit)})<input type="text" inputmode="decimal" id="t-vl" placeholder="Ej.: 2,71"></label>`
+            : `<label>Resultado (${esc(t.unit)})<input type="text" inputmode="decimal" id="t-v" placeholder="Ej.: 38,5"></label>`}
+          <label>Nota (opcional)<input type="text" id="t-note" maxlength="300" placeholder="Ej.: con calzado de pista"></label>
+          <div id="t-fmsg" class="msg hidden"></div>
+          <button type="button" class="primary" id="t-save">Guardar resultado</button>
+        </div></details>
+      ${hist ? `<section><h2 class="sec">Historial</h2><div class="card"><ul class="hx-list">${hist}</ul></div></section>` : ''}`;
+    document.getElementById('t-save').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const v = numOrNull(document.getElementById('t-v').value);
+      const vl = t.sides ? numOrNull(document.getElementById('t-vl').value) : null;
+      if (v === null || v <= 0 || (t.sides && (vl === null || vl <= 0))) return showMessage('t-fmsg', t.sides ? 'Escribe el valor de las dos piernas.' : 'Escribe un resultado válido.');
+      setBusy(btn, true, 'Guardando…');
+      const rec = { student_id: studentId, test_key: cur, day: document.getElementById('t-date').value || localDate(), value: v, value_left: vl, note: document.getElementById('t-note').value.trim() || null, created_by: me.id };
+      const ins = await db.from('fitness_tests').insert(rec).select('id, test_key, day, value, value_left, note').single();
+      if (ins.error) { setBusy(btn, false, 'Guardar resultado'); return showMessage('t-fmsg', friendlyError(ins.error)); }
+      rows = [...rows, ins.data].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+      draw();
+    });
+    document.querySelectorAll('#t-body .tdel').forEach((b) => b.addEventListener('click', async () => {
+      if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '¿Seguro? Pulsa otra vez'; return; }
+      await db.from('fitness_tests').delete().eq('id', b.dataset.id);
+      rows = rows.filter((r) => r.id !== b.dataset.id);
+      draw();
+    }));
+  };
+  document.querySelectorAll('#t-chips .mchip').forEach((b) => b.addEventListener('click', () => { cur = b.dataset.k; draw(); }));
+  draw();
+}
+
+async function renderTeamTests(startKey) {
+  hideNav();
+  root.innerHTML = `
+    <div class="top"><h1>Tests del equipo</h1><button type="button" class="back" id="back" aria-label="Volver">←</button></div>
+    <div id="tt-msg" class="msg hidden"></div>
+    <div class="mchips tchips" id="tt-chips">${TESTS.map((t) => `<button type="button" class="mchip" data-k="${t.k}">${esc(t.name)}</button>`).join('')}</div>
+    <div id="tt-body"><p class="muted">Cargando…</p></div>`;
+  document.getElementById('back').addEventListener('click', start);
+  let sr = await db.from('profiles').select('id, name, sex, avatar_url').eq('coach_id', me.id).order('name');
+  if (sr.error) sr = await db.from('profiles').select('id, name, sex').eq('coach_id', me.id).order('name');
+  const studs = sr.data || [];
+  if (!studs.length) { document.getElementById('tt-body').innerHTML = '<div class="empty"><strong>Aún no tienes alumnos</strong><p class="muted">Cuando se registren con tu enlace, podrás anotar sus tests aquí.</p></div>'; return; }
+  let cur = startKey || TESTS[0].k;
+  const load = async () => {
+    const t = TESTS.find((x) => x.k === cur);
+    document.querySelectorAll('#tt-chips .mchip').forEach((b) => b.classList.toggle('on', b.dataset.k === cur));
+    const res = await db.from('fitness_tests').select('student_id, day, value, value_left').in('student_id', studs.map((s) => s.id)).eq('test_key', cur).order('day').order('created_at');
+    if (res.error) { document.getElementById('tt-body').innerHTML = ''; return showMessage('tt-msg', 'Los tests aún no están activados.' + friendlyError(res.error) + ' (¿has ejecutado bienestar-y-tests.sql en Supabase?)'); }
+    const lastBy = {};
+    (res.data || []).forEach((r) => { lastBy[r.student_id] = r; });
+    const ranked = studs.filter((s) => lastBy[s.id]).map((s) => {
+      const r = lastBy[s.id]; const v = testVal(r);
+      return { s, r, v, lv: testLevel(t, s.sex, v), as: testAsym(t, r) };
+    }).sort((a, b) => (t.dir > 0 ? b.v - a.v : a.v - b.v));
+    const flagged = ranked.filter((x) => x.as && x.as.level >= 2);
+    const none = studs.filter((s) => !lastBy[s.id]);
+    document.getElementById('tt-body').innerHTML = `
+      <details class="card m-add" open><summary class="secondary">➕ Anotar resultados de hoy</summary>
+        <div class="m-form"><p class="muted">${esc(t.how)}</p>
+          <label>Fecha<input type="date" id="tt-date" value="${localDate()}"></label>
+          ${studs.map((s) => `<div class="tt-row" data-id="${esc(s.id)}"><strong>${esc(s.name || 'Sin nombre')}</strong><div class="tt-in">
+            <input type="text" inputmode="decimal" data-s="r" placeholder="${t.sides ? 'Derecha' : esc(t.unit)}" aria-label="${esc(s.name || 'Alumno')}: ${t.sides ? 'derecha' : 'resultado'}">
+            ${t.sides ? '<input type="text" inputmode="decimal" data-s="l" placeholder="Izquierda" aria-label="' + esc(s.name || 'Alumno') + ': izquierda">' : ''}</div></div>`).join('')}
+          <div id="tt-fmsg" class="msg hidden"></div>
+          <button type="button" class="primary" id="tt-save">Guardar resultados</button>
+        </div></details>
+      <section><h2 class="sec">Ranking · ${esc(t.name)}</h2>
+        ${ranked.length ? `<div class="list">${ranked.map((x, i) => `<div class="list-row student-row" data-id="${esc(x.s.id)}" data-name="${esc(x.s.name || 'Sin nombre')}" role="button" tabindex="0"><div class="num">${i + 1}</div><div class="grow"><strong>${esc(x.s.name || 'Sin nombre')}</strong><span class="muted">${esc(fv(t, x.v))} ${esc(t.unit)} · ${esc(shortDate(x.r.day))}${x.lv !== null ? ' · ' + LEVELS[x.lv] : ''}</span>${x.as ? '<span>' + asymPill(x.as) + '</span>' : ''}</div><span class="chev">${ICONS.chevron}</span></div>`).join('')}</div>` : '<p class="muted">Aún no hay resultados de este test.</p>'}
+        ${flagged.length ? `<p class="muted">⚠️ ${flagged.length} con más de un 10 % de diferencia entre piernas.</p>` : ''}
+        ${none.length && ranked.length ? `<p class="muted">Sin resultado: ${none.map((s) => esc(s.name || 'Sin nombre')).join(', ')}.</p>` : ''}</section>`;
+    document.getElementById('tt-save').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const recs = [];
+      for (const row of document.querySelectorAll('#tt-body .tt-row')) {
+        const a = row.querySelector('[data-s="r"]').value.trim();
+        const bEl = row.querySelector('[data-s="l"]');
+        const b = bEl ? bEl.value.trim() : '';
+        if (!a && !b) continue;
+        const v = numOrNull(a), vl = t.sides ? numOrNull(b) : null;
+        const nm = row.querySelector('strong').textContent;
+        if (v === null || v <= 0 || (t.sides && (vl === null || vl <= 0))) return showMessage('tt-fmsg', 'Revisa el resultado de ' + nm + (t.sides ? ' (hacen falta las dos piernas).' : '.'));
+        recs.push({ student_id: row.dataset.id, test_key: cur, day: document.getElementById('tt-date').value || localDate(), value: v, value_left: vl, created_by: me.id });
+      }
+      if (!recs.length) return showMessage('tt-fmsg', 'Escribe al menos un resultado.');
+      setBusy(btn, true, 'Guardando…');
+      const ins = await db.from('fitness_tests').insert(recs);
+      if (ins.error) { setBusy(btn, false, 'Guardar resultados'); return showMessage('tt-fmsg', friendlyError(ins.error)); }
+      load();
+    });
+    const open = (el) => { const r = el && el.closest('.student-row'); if (r) renderTests(r.dataset.id, r.dataset.name, () => renderTeamTests(cur)); };
+    document.getElementById('tt-body').onclick = (e) => open(e.target);
+    document.getElementById('tt-body').onkeydown = (e) => { if (e.key === 'Enter') open(e.target); };
+  };
+  document.querySelectorAll('#tt-chips .mchip').forEach((b) => b.addEventListener('click', () => { cur = b.dataset.k; load(); }));
+  load();
+}
+
 // ---------- panel "Hoy" del entrenador ----------
 async function loadCoachOverview() {
   const box = document.getElementById('today-panel');
@@ -535,9 +870,11 @@ async function renderCoach(profile) {
       <div class="stat"><b id="st-plans">–</b><span>Planes</span></div>
     </div>
     <div id="today-panel" class="stack"></div>
+    <div id="traffic-panel" class="stack"></div>
     <div id="notes-panel" class="stack"></div>
     <button type="button" class="primary big" id="new-plan">${ICONS.plus}Nuevo plan</button>
     <button type="button" class="secondary big" id="go-weekly">Resumen semanal</button>
+    <button type="button" class="secondary big" id="go-tests">Tests físicos del equipo</button>
     <section>
       <h2 class="sec">Mis alumnos</h2>
       <div id="students" class="list"><p class="muted">Cargando…</p></div>
@@ -557,7 +894,9 @@ async function renderCoach(profile) {
   document.getElementById('new-plan').addEventListener('click', () => { draft = null; renderPlanEditor(); });
   loadCoachOverview();
   loadStudentNotesPanel();
+  loadTrafficPanel();
   document.getElementById('go-weekly').addEventListener('click', renderWeekly);
+  document.getElementById('go-tests').addEventListener('click', () => renderTeamTests());
 
   document.getElementById('share-invite').addEventListener('click', async (event) => {
     const url = location.origin + location.pathname + '?c=' + profile.id;
@@ -2014,9 +2353,10 @@ async function loadMyPlans() {
   }
   const data = plansRes.data;
   if (!data.length) {
-    box.innerHTML = `<div id="cm-box" class="stack"></div><div class="empty"><strong>Todavía no tienes plan</strong><p class="muted">Cuando tu entrenador te asigne uno, aparecerá aquí. Mientras tanto puedes entrenar por tu cuenta.</p></div><button type="button" class="primary big" id="free-wk">Entreno libre (sin plan)</button>`;
+    box.innerHTML = `<div id="cm-box" class="stack"></div><div id="well-box"></div><div class="empty"><strong>Todavía no tienes plan</strong><p class="muted">Cuando tu entrenador te asigne uno, aparecerá aquí. Mientras tanto puedes entrenar por tu cuenta.</p></div><button type="button" class="primary big" id="free-wk">Entreno libre (sin plan)</button>`;
     document.getElementById('free-wk').addEventListener('click', startFreeWorkout);
     loadCoachComments();
+    loadWellnessCard();
     return;
   }
   const current = data[0];
@@ -2078,8 +2418,10 @@ async function loadMyPlans() {
       <div class="s2-ic">${FLAME_ICON}</div>
       <div><div class="s2-num"><b>${stNow.current}</b> ${stNow.current === 1 ? 'día seguido' : 'días seguidos'}</div><p class="muted">${esc(streakNote)}</p></div>
     </div>
+    <div id="well-box"></div>
     ${todayCard}
     <button type="button" class="secondary big" id="free-wk">Entreno libre (sin plan)</button>
+    <button type="button" class="secondary big" id="go-mytests">Mis tests físicos</button>
     <div class="tiles2">
       <div class="tile2"><span class="muted">Esta semana</span><div class="segs">${segs}</div><b>${doneWeek} de ${segTotal} ${segTotal === 1 ? 'entreno' : 'entrenos'}</b></div>
       <button type="button" class="tile2" id="home-rank" data-go="ranks"><span class="muted">Tu rango</span><b class="rk-val">Ver rangos</b><div class="rk-bar"><i style="width:0%"></i></div></button>
@@ -2100,7 +2442,9 @@ async function loadMyPlans() {
   } else { const v = document.querySelector('#home-rank .rk-val'); if (v) v.textContent = 'Completa tu perfil'; }
   document.getElementById('home-rank')?.addEventListener('click', () => { const b = document.querySelector('[data-nav="ranks"]'); if (b) b.click(); });
   document.getElementById('free-wk')?.addEventListener('click', startFreeWorkout);
+  document.getElementById('go-mytests')?.addEventListener('click', () => renderTests(me.id, me.name || 'Yo', start));
   loadCoachComments();
+  loadWellnessCard();
   const open = (el) => { const b = el && el.closest('.day-btn'); if (b) renderWorkout(b.dataset.day); };
   box.addEventListener('click', (event) => open(event.target));
   box.addEventListener('keydown', (event) => { if (event.key === 'Enter') open(event.target); });
@@ -3143,10 +3487,10 @@ function measChartSvg(points, unit) {
   const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const fmt = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
   const path = points.map((p, i) => (i ? 'L' : 'M') + x(p.d).toFixed(1) + ' ' + y(p.v).toFixed(1)).join(' ');
-  const grid = [lo + pad, (lo + hi) / 2, hi - pad].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="#2c3340" stroke-dasharray="3 4"/><text x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="#9AA1AD">${fmt(v)}</text>`).join('');
-  const dots = points.map((p) => `<circle cx="${x(p.d).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="3.5" fill="#C8FF3D"/>`).join('');
+  const grid = [lo + pad, (lo + hi) / 2, hi - pad].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" style="stroke:var(--line)" stroke-dasharray="3 4"/><text x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end" font-size="10" style="fill:var(--muted)">${fmt(v)}</text>`).join('');
+  const dots = points.map((p) => `<circle cx="${x(p.d).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="3.5" style="fill:var(--accent)"/>`).join('');
   const last = points[points.length - 1];
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Evolución en ${unit}">${grid}<path d="${path}" fill="none" stroke="#C8FF3D" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>${dots}<text x="${L}" y="${H - 6}" font-size="10" fill="#9AA1AD">${esc(shortDate(points[0].d))}</text><text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10" fill="#9AA1AD">${esc(shortDate(last.d))}</text></svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Evolución en ${unit}">${grid}<path d="${path}" fill="none" style="stroke:var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>${dots}<text x="${L}" y="${H - 6}" font-size="10" style="fill:var(--muted)">${esc(shortDate(points[0].d))}</text><text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10" style="fill:var(--muted)">${esc(shortDate(last.d))}</text></svg>`;
 }
 async function loadMeasures(boxId, studentId, editable) {
   const box = document.getElementById(boxId);
@@ -3250,7 +3594,7 @@ function privacyHtml() {
     <h2 class="sec">1. Quién es el responsable</h2>
     <p>${esc(PRIVACY.responsable)} (${esc(PRIVACY.nif)}), con domicilio en ${esc(PRIVACY.direccion)}. Contacto: ${esc(PRIVACY.email)}.</p>
     <h2 class="sec">2. Qué datos tratamos</h2>
-    <p>Datos de cuenta (nombre, correo, contraseña cifrada, foto si la subes), datos de entrenamiento (planes, series, pesos, repeticiones, duración, notas y comentarios) y, si decides introducirlos, datos corporales (sexo, peso corporal y medidas). Los datos corporales pueden considerarse datos relativos a la salud, por eso solo se tratan con tu consentimiento y para calcular tus rangos y mostrar tu evolución.</p>
+    <p>Datos de cuenta (nombre, correo, contraseña cifrada, foto si la subes), datos de entrenamiento (planes, series, pesos, repeticiones, duración, notas y comentarios) y, si decides introducirlos, datos corporales (sexo, peso corporal y medidas), tus check-ins diarios de bienestar (sueño, cansancio y molestias) y los resultados de tests físicos. Los datos corporales y de bienestar pueden considerarse datos relativos a la salud, por eso solo se tratan con tu consentimiento y para calcular tus rangos y mostrar tu evolución.</p>
     <h2 class="sec">3. Para qué los usamos</h2>
     <p>Para darte el servicio: mostrarte tus planes, registrar tus entrenos, calcular rangos y rachas, y permitir que tu entrenador te acompañe. No vendemos tus datos ni los usamos para publicidad.</p>
     <h2 class="sec">4. Quién puede ver qué</h2>
@@ -3298,20 +3642,22 @@ async function exportMyData() {
   const uid = me.id;
   const prof = (await db.from('profiles').select('*').eq('id', uid).maybeSingle()).data || {};
   const safe = async (fn) => { try { return await fn(); } catch (e) { return []; } };
-  const [logs, sessions, meas, notes, comments, plans] = await Promise.all([
+  const [logs, sessions, meas, notes, comments, plans, wellness, tests] = await Promise.all([
     safe(() => fetchAllRows(() => db.from('set_logs').select('performed_on, set_number, weight, reps, seconds, rpe, plan_exercises(exercises(name))').eq('student_id', uid).order('performed_on'))),
     safe(() => fetchAllRows(() => db.from('workout_sessions').select('performed_on, started_at, duration_seconds').eq('student_id', uid).order('performed_on'))),
     safe(() => fetchAllRows(() => db.from('body_measurements').select('*').eq('student_id', uid))),
     safe(() => fetchAllRows(() => db.from('student_notes').select('created_at, body').eq('student_id', uid))),
     safe(() => fetchAllRows(() => db.from('workout_comments').select('performed_on, body, created_at').eq('student_id', uid))),
     safe(() => fetchAllRows(() => db.from('plans').select('name, created_at, plan_days(title, weekdays, plan_exercises(sets, reps, rest_seconds, exercises(name)))').eq('student_id', uid))),
+    safe(() => fetchAllRows(() => db.from('wellness_checkins').select('day, sleep, fatigue, soreness').eq('student_id', uid).order('day'))),
+    safe(() => fetchAllRows(() => db.from('fitness_tests').select('test_key, day, value, value_left, note').eq('student_id', uid).order('day'))),
   ]);
   const data = {
     exportado_el: new Date().toISOString(), app: 'manappger',
     perfil: { nombre: prof.name, correo: ((await db.auth.getSession()).data.session || { user: {} }).user.email || null, rol: prof.role, sexo: prof.sex, peso_corporal: prof.body_weight },
     planes: plans, entrenos: sessions,
     series: logs.map((l) => ({ fecha: l.performed_on, ejercicio: l.plan_exercises && l.plan_exercises.exercises && l.plan_exercises.exercises.name, serie: l.set_number, peso: l.weight, repeticiones: l.reps, segundos: l.seconds, rpe: l.rpe })),
-    medidas: meas, mis_notas: notes, comentarios_del_entrenador: comments,
+    medidas: meas, check_ins_bienestar: wellness, tests_fisicos: tests, mis_notas: notes, comentarios_del_entrenador: comments,
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -4331,6 +4677,8 @@ async function renderResults(studentId, studentName) {
     </div>
     <div id="r-msg" class="msg hidden"></div>
     <button type="button" class="secondary" id="r-report">📄 Informe mensual en PDF</button>
+    <section><h2 class="sec">Carga y bienestar</h2><div id="r-traffic"><p class="muted">Cargando…</p></div></section>
+    <button type="button" class="secondary" id="r-tests">Tests físicos</button>
     <section><h2 class="sec">Rangos</h2><div id="r-ranks" class="stack"><p class="muted">Cargando…</p></div></section>
     <section><h2 class="sec">Medidas y peso</h2><div id="r-meas"></div></section>
     <section><h2 class="sec">Evolución</h2><div id="r-prog"><p class="muted">Cargando…</p></div></section>
@@ -4351,6 +4699,8 @@ async function renderResults(studentId, studentName) {
   });
   document.getElementById('back').addEventListener('click', start);
   document.getElementById('r-report').addEventListener('click', () => openReportSheet(studentId, studentName));
+  document.getElementById('r-tests').addEventListener('click', () => renderTests(studentId, studentName, () => renderResults(studentId, studentName)));
+  fillTrafficBox(document.getElementById('r-traffic'), studentId).catch(() => { const b = document.getElementById('r-traffic'); if (b) b.innerHTML = ''; });
   loadMeasures('r-meas', studentId, false);
   fillCommentBox(document.getElementById('r-cm'), studentId);
   fillProgress(document.getElementById('r-prog'), studentId);

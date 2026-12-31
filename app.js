@@ -326,7 +326,7 @@ function openFeedback() {
 }
 
 // ---------- aviso de versión nueva ----------
-const APP_BUILD = 'b1';
+const APP_BUILD = 'b2';
 function hashText(t) { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h; }
 let baseHash = null, updShown = false;
 async function checkUpdate() {

@@ -1098,6 +1098,23 @@ function openCreateExercise(groups, materials, onCreated) {
   });
 }
 
+let guiasPromise = null;
+function loadGuias() {
+  if (window.GUIAS) return Promise.resolve(window.GUIAS);
+  if (!guiasPromise) guiasPromise = new Promise((resolve) => {
+    const sc = document.createElement('script'); sc.src = './guias.js?v=' + APP_BUILD;
+    sc.onload = () => resolve(window.GUIAS || {}); sc.onerror = () => { guiasPromise = null; resolve({}); };
+    document.head.appendChild(sc);
+  });
+  return guiasPromise;
+}
+function guiaHtml(g) {
+  return `<details class="guide" open><summary>Cómo se hace</summary>
+    <p class="g-res">${esc(g[0])}</p>
+    <ol class="g-steps">${g[1].map((p) => `<li>${esc(p)}</li>`).join('')}</ol>
+    <p class="g-err"><strong>Errores típicos:</strong> ${esc(g[2])}</p></details>`;
+}
+
 function openSheet(ex, picking, onAdd) {
   closeSheet();
   const record = RECORD_LABELS[ex.record_type] || ex.record_type;
@@ -1123,12 +1140,17 @@ function openSheet(ex, picking, onAdd) {
       <h2 class="sheet-title">${esc(ex.name)}</h2>
       <div class="tags">${tags}</div>
       <div class="sheet-lines">${lines.join('')}</div>
+      <div id="sheet-guide"></div>
       ${picking ? '<button type="button" class="primary big" id="sheet-add">Añadir al día</button>' : ''}
       ${me && ex.coach_id && ex.coach_id === me.id ? '<button type="button" class="secondary" id="sheet-del" style="margin-top:10px">Borrar mi ejercicio</button><div id="sheet-del-msg" class="msg hidden"></div>' : ''}
     </div>`;
   document.body.appendChild(bg);
   document.body.classList.add('sheet-open');
   bg.addEventListener('click', (e) => { if (e.target === bg || e.target.closest('.sheet-x')) closeSheet(); });
+  if (ex.source_id) loadGuias().then((G) => {
+    const g = G[ex.source_id]; const box = document.getElementById('sheet-guide');
+    if (g && box) box.innerHTML = guiaHtml(g);
+  });
   const del = bg.querySelector('#sheet-del');
   if (del) del.addEventListener('click', async () => {
     if (!confirm('¿Borrar "' + ex.name + '"? No se puede deshacer.')) return;
